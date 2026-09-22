@@ -1,0 +1,47 @@
+# chug-a-bug filter/scoring config
+#
+# Gate: a report must pass BOTH weakness and severity checks to be scored at all.
+# Score: passing reports get a base score from the classifier, then an AI/MCP
+#        boost if the target looks like an AI tool. Nothing is excluded by the
+#        AI/MCP check — it only affects ranking (see backlog ordering).
+
+weakness_allowlist:
+  - improper-input-validation
+  - missing-authentication
+  - broken-object-level-authorization   # IDOR
+  - server-side-request-forgery
+  - improper-authorization
+  - path-traversal
+  - injection                            # command/SQL/etc
+
+weakness_denylist:
+  - race-condition
+  - cryptographic-issues
+  - memory-corruption
+
+# Reports tagged below this on HackerOne are dropped. This reflects how the
+# ORIGINAL disclosed report was rated by that program, not a guarantee about
+# severity elsewhere — treat it as a rough proxy, not gospel.
+severity_floor: medium   # one of: none, low, medium, high, critical
+
+# Matched (case-insensitive) against the report title/summary AND the
+# program's public scope description, since many MCP-relevant programs won't
+# have an MCP-specific disclosed report yet even if MCP servers are in scope.
+ai_target_keywords:
+  - "MCP"
+  - "model context protocol"
+  - "LLM"
+  - "AI agent"
+  - "tool call"
+  - "function calling"
+  - "chatbot"
+  - "copilot"
+  - "prompt injection"
+
+scoring:
+  ai_boost: 50   # added to the classifier's base 0-100 score on keyword match
+
+# Freshness buckets used by `backlog`, in days since disclosure.
+freshness:
+  fresh_under_days: 3
+  stale_over_days: 14
