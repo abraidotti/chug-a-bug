@@ -1,0 +1,33 @@
+name: advisories
+
+# Minimal, read-only run of the advisory fetcher. No secrets, no writes, no
+# schedule yet. The push trigger on the feature branch is temporary, so the
+# first live test happens as soon as the branch is pushed.
+on:
+  workflow_dispatch:
+    inputs:
+      days:
+        description: "Look-back window in days"
+        required: false
+        default: "7"
+  push:
+    branches: [feat/advisory-source]
+    paths: [".github/workflows/advisories.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Fetch recent advisories
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python -m src.cli advisories --days "${{ github.event.inputs.days || 7 }}"
