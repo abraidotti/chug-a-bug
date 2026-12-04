@@ -120,8 +120,8 @@ def fetch_recent(
         }
         if cwes:
             params["cwes"] = _cwe_ids(cwes)
-        if severities:
-            params["severity"] = ",".join(severities)
+        # The API's `severity` filter takes a single value, not a list, so
+        # severities are filtered client-side below.
 
         url, pages = ADVISORIES_URL, 0
         while url and pages < max_pages:
@@ -134,6 +134,8 @@ def fetch_recent(
                 )
             for raw in resp.json():
                 item = normalize(raw)
+                if severities and item["severity"] not in severities:
+                    continue
                 seen.setdefault(item["id"], item)
             url = resp.links.get("next", {}).get("url")
             pages += 1

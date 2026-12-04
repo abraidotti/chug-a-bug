@@ -80,6 +80,14 @@ def test_fetch_recent_paginates_dedupes_and_sends_filters(monkeypatch):
     assert len(items) == 1
     first_params = calls[0][1]
     assert first_params["ecosystem"] == "go" and first_params["type"] == "reviewed"
-    assert first_params["cwes"] == "20,190" and first_params["severity"] == "low,high"
+    assert first_params["cwes"] == "20,190"
+    assert "severity" not in first_params  # API takes one value; filtered client-side
     assert first_params["published"].startswith(">=")
     assert calls[1][1] is None  # follow-up pages use the Link URL as-is
+
+
+def test_severity_filtered_client_side(monkeypatch):
+    low = {**FIXTURE, "ghsa_id": "GHSA-aaaa-bbbb-cccc", "cve_id": "CVE-2026-1", "severity": "low"}
+    monkeypatch.setattr(advisories.requests, "get", lambda *a, **k: _Resp([FIXTURE, low]))
+    items = advisories.fetch_recent(["go"], [], severities=["high", "critical"])
+    assert [i["id"] for i in items] == ["CVE-2026-63209"]
