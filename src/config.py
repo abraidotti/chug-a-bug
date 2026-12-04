@@ -27,6 +27,7 @@ class Config:
     adv_lookback_days: int = 7
     adv_severities: list = field(default_factory=list)
     adv_cwe_allowlist: list = field(default_factory=list)
+    adv_scoring: dict = field(default_factory=dict)
     github_token: str | None = None
 
     def severity_passes(self, severity: str) -> bool:
@@ -72,6 +73,7 @@ def load_config(require_key: bool = True, require_research_repo: bool = True) ->
         adv_lookback_days=adv.get("lookback_days", 7),
         adv_severities=adv_severities,
         adv_cwe_allowlist=adv.get("cwe_allowlist", []),
+        adv_scoring=adv.get("scoring", {}) or {},
         github_token=os.environ.get("GITHUB_TOKEN") or None,
         weakness_allowlist=filters.get("weakness_allowlist", []),
         weakness_denylist=filters.get("weakness_denylist", []),

@@ -65,6 +65,17 @@ advisories:
     - CWE-863    # incorrect authorization
     - CWE-918    # server-side request forgery
 
+  # Heuristic scoring (src/score.py). Every value here is optional; the
+  # defaults live in score.py. Each lead lists its own "reasons" so you can
+  # see why it ranks where it does. Uncomment to tune.
+  scoring:
+    per_package_cap: 2        # show at most this many leads per package
+    ai_keyword_points: 20     # AI/MCP keyword in title/summary/package name
+    ai_marker_points: 15      # repo has CLAUDE.md / AGENTS.md / .cursorrules ...
+    # fresh_days: 3
+    # fresh_points: 15
+    # cwe_weights: {CWE-22: 70, CWE-190: 65}   # replaces the default table
+
 # Freshness buckets used by `backlog`, in days since disclosure.
 freshness:
   fresh_under_days: 3

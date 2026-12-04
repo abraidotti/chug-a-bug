@@ -2,7 +2,7 @@
 import argparse
 import sys
 
-from . import advisories, hacktivity, stub
+from . import advisories, enrich, hacktivity, score, stub
 from .backlog import print_backlog
 from .config import load_config
 
@@ -23,14 +23,41 @@ def cmd_advisories(args):
         print(f"Fetch failed: {e}", file=sys.stderr)
         sys.exit(1)
 
-    print(f"{len(items)} advisories in the last {days} days matching the filters.")
-    for i in items:
+    total = len(items)
+
+    # 1. Score from advisory data alone, then keep the top few per package so
+    #    one busy project can't flood the list.
+    scored = sorted((score.pre_score(i, cfg) for i in items),
+                    key=lambda i: i["score"], reverse=True)
+    cap = score.settings(cfg)["per_package_cap"]
+    kept = score.group_by_package(scored, cap)
+
+    # 2. Enrich only the survivors (extra API calls), and only with a token.
+    enriched_note = ""
+    if cfg.github_token and not args.no_enrich:
+        kept = [
+            score.apply_enrichment(
+                i, cfg,
+                enrich.fix_stats(i, cfg.github_token),
+                enrich.repo_ai_markers(enrich.owner_repo(i), cfg.github_token),
+            )
+            for i in kept
+        ]
+        kept.sort(key=lambda i: i["score"], reverse=True)
+    else:
+        enriched_note = " (not enriched: no GITHUB_TOKEN or --no-enrich)"
+
+    print(f"{total} advisories in the last {days} days matched; "
+          f"{len(kept)} shown after grouping{enriched_note}.")
+    for rank, i in enumerate(kept[: args.top], 1):
         pkg = i["packages"][0] if i["packages"] else {}
-        commits = f" fix-commits={len(i['fix_commits'])}" if i["fix_commits"] else ""
+        more = f"  (+{i['more_in_package']} more in this package)" if i.get("more_in_package") else ""
+        ai = " [AI/MCP]" if i.get("ai_related") else ""
         print(
-            f"  {i['id']:<18} {i['severity']:<8} {','.join(i['cwes']):<22} "
-            f"{pkg.get('ecosystem', '?')}/{pkg.get('name', '?')}{commits}\n"
-            f"    {i['title']}"
+            f"{rank:>3}. score={i['score']:<4} {i['id']:<18} {i['severity']:<8} "
+            f"{pkg.get('ecosystem', '?')}/{pkg.get('name', '?')}{ai}{more}\n"
+            f"     {i['title']}\n"
+            f"     why: {'; '.join(i['reasons'])}"
         )
 
 
@@ -84,6 +111,8 @@ def main():
 
     adv_p = sub.add_parser("advisories", help="Fetch recent GitHub advisories matching the filters")
     adv_p.add_argument("--days", type=int, default=None, help="Look-back window (default: config)")
+    adv_p.add_argument("--top", type=int, default=25, help="How many ranked leads to print")
+    adv_p.add_argument("--no-enrich", action="store_true", help="Skip fix-size and AI-marker lookups")
     adv_p.set_defaults(func=cmd_advisories)
 
     backlog_p = sub.add_parser("backlog", help="Show ranked open leads")
