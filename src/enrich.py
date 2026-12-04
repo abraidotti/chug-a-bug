@@ -55,6 +55,20 @@ def fix_stats(item: dict, token: str | None, max_commits: int = 4) -> dict | Non
     return best
 
 
+def repo_info(repo: str | None, token: str | None) -> dict | None:
+    """{'stars': n, 'archived': bool} for a repo (one API call), else None."""
+    if not repo:
+        return None
+    try:
+        r = requests.get(f"{API}/repos/{repo}", headers=_headers(token), timeout=30)
+        if r.status_code != 200:
+            return None
+        data = r.json()
+        return {"stars": data.get("stargazers_count", 0), "archived": bool(data.get("archived"))}
+    except (requests.RequestException, ValueError):
+        return None
+
+
 def repo_ai_markers(repo: str | None, token: str | None) -> list[str] | None:
     """AI-assistant config files at the repo's top level (one API call).
     None means the lookup failed; [] means it worked and found nothing."""

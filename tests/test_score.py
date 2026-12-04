@@ -54,3 +54,14 @@ def test_owner_repo_from_fix_commit():
     assert enrich.owner_repo(normalize(FIXTURE)) == "klauspost/compress"
     assert enrich.owner_repo({"fix_commits": [], "source_code_location": "https://github.com/a/b"}) == "a/b"
     assert enrich.owner_repo({"fix_commits": []}) is None
+
+
+def test_repo_size_changes_score_and_scales_ai_marker():
+    base = score.pre_score(_item(), _cfg())
+    small = score.apply_enrichment(base, _cfg(), None, ["CLAUDE.md"], {"stars": 120})
+    huge = score.apply_enrichment(base, _cfg(), None, ["CLAUDE.md"], {"stars": 40000})
+    assert small["score"] == base["score"] + 15 + 15      # small repo + full AI marker
+    assert huge["score"] == base["score"] - 10 + 5        # huge repo, reduced marker
+    assert any("small repo" in r for r in small["reasons"])
+    assert any("very large repo" in r for r in huge["reasons"])
+    assert score.apply_enrichment(base, _cfg(), None, None, None)["score"] == base["score"]

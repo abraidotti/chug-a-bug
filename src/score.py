@@ -32,6 +32,14 @@ DEFAULTS = {
     "recent_days": 14, "recent_points": 8,
     "ai_keyword_points": 20,
     "ai_marker_points": 15,
+    # AI-config files are common in big, heavily audited projects too, so the
+    # marker only counts in full for repos below this many stars.
+    "ai_marker_full_below_stars": 5000,
+    "ai_marker_points_large_repo": 5,
+    # Repo size (stars): small = less picked over, huge = heavily audited.
+    "small_repo": {"max_stars": 500, "points": 15},
+    "mid_repo": {"max_stars": 5000, "points": 8},
+    "huge_repo": {"min_stars": 20000, "points": -10},
     "small_fix": {"max_files": 2, "max_changes": 40, "points": 15},
     "medium_fix": {"max_files": 5, "max_changes": 100, "points": 8},
     "per_package_cap": 2,
@@ -92,10 +100,23 @@ def pre_score(item: dict, cfg) -> dict:
     return {**item, "score": score, "reasons": reasons}
 
 
-def apply_enrichment(item: dict, cfg, fix: dict | None, markers: list[str] | None) -> dict:
-    """Add fix-size and AI-marker points to an already pre-scored item."""
+def apply_enrichment(item: dict, cfg, fix: dict | None, markers: list[str] | None,
+                     info: dict | None = None) -> dict:
+    """Add repo-size, fix-size and AI-marker points to a pre-scored item."""
     s = settings(cfg)
     score, reasons = item["score"], list(item["reasons"])
+    stars = info["stars"] if info else None
+
+    if stars is not None:
+        for tier, label in (("small_repo", "small repo"), ("mid_repo", "mid-size repo")):
+            if stars < s[tier]["max_stars"]:
+                score += s[tier]["points"]
+                reasons.append(f"{label} ({stars} stars) {s[tier]['points']:+d}")
+                break
+        else:
+            if stars >= s["huge_repo"]["min_stars"]:
+                score += s["huge_repo"]["points"]
+                reasons.append(f"very large repo ({stars} stars) {s['huge_repo']['points']:+d}")
 
     if fix:
         for tier, label in (("small_fix", "small fix"), ("medium_fix", "modest fix")):
@@ -106,10 +127,13 @@ def apply_enrichment(item: dict, cfg, fix: dict | None, markers: list[str] | Non
                 break
 
     if markers:
-        score += s["ai_marker_points"]
-        reasons.append(f"AI config in repo ({', '.join(markers)}) +{s['ai_marker_points']}")
+        large = stars is not None and stars >= s["ai_marker_full_below_stars"]
+        pts = s["ai_marker_points_large_repo"] if large else s["ai_marker_points"]
+        score += pts
+        reasons.append(f"AI config in repo ({', '.join(markers)}) +{pts}")
 
-    return {**item, "score": score, "reasons": reasons, "fix_stats": fix, "ai_markers": markers or []}
+    return {**item, "score": score, "reasons": reasons, "fix_stats": fix,
+            "ai_markers": markers or [], "repo_info": info}
 
 
 def group_by_package(items: list[dict], cap: int) -> list[dict]:
