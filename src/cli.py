@@ -2,15 +2,44 @@
 import argparse
 import sys
 
-from anthropic import Anthropic
-
-from . import hacktivity, stub
+from . import advisories, hacktivity, stub
 from .backlog import print_backlog
-from .classify import triage
 from .config import load_config
 
 
+def cmd_advisories(args):
+    """Fetch and print recent advisories. Needs no Anthropic key or research repo."""
+    cfg = load_config(require_key=False, require_research_repo=False)
+    days = args.days or cfg.adv_lookback_days
+    try:
+        items = advisories.fetch_recent(
+            ecosystems=cfg.adv_ecosystems,
+            cwes=cfg.adv_cwe_allowlist,
+            days=days,
+            severities=cfg.adv_severities or None,
+            token=cfg.github_token,
+        )
+    except advisories.AdvisoryError as e:
+        print(f"Fetch failed: {e}", file=sys.stderr)
+        sys.exit(1)
+
+    print(f"{len(items)} advisories in the last {days} days matching the filters.")
+    for i in items:
+        pkg = i["packages"][0] if i["packages"] else {}
+        commits = f" fix-commits={len(i['fix_commits'])}" if i["fix_commits"] else ""
+        print(
+            f"  {i['id']:<18} {i['severity']:<8} {','.join(i['cwes']):<22} "
+            f"{pkg.get('ecosystem', '?')}/{pkg.get('name', '?')}{commits}\n"
+            f"    {i['title']}"
+        )
+
+
 def cmd_pull(args):
+    # Imported here so commands that don't use the Anthropic API (advisories,
+    # backlog) still run without the `anthropic` package or an API key.
+    from anthropic import Anthropic
+    from .classify import triage
+
     cfg = load_config()
     client = Anthropic(api_key=cfg.anthropic_api_key)
 
@@ -52,6 +81,10 @@ def main():
     pull_p = sub.add_parser("pull", help="Fetch, triage, and stub new leads")
     pull_p.add_argument("--size", type=int, default=50, help="How many recent items to fetch")
     pull_p.set_defaults(func=cmd_pull)
+
+    adv_p = sub.add_parser("advisories", help="Fetch recent GitHub advisories matching the filters")
+    adv_p.add_argument("--days", type=int, default=None, help="Look-back window (default: config)")
+    adv_p.set_defaults(func=cmd_advisories)
 
     backlog_p = sub.add_parser("backlog", help="Show ranked open leads")
     backlog_p.add_argument("--include-stale", action="store_true")
