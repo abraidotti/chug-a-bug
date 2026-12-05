@@ -151,7 +151,8 @@ def cmd_homes(args):
         print("homes needs GITHUB_TOKEN (several API calls per repo).", file=sys.stderr)
         sys.exit(1)
     try:
-        results = homes.run(cfg, repos=args.repo, days=args.days, ai_only=args.ai, limit=args.limit)
+        results = homes.run(cfg, repos=args.repo, days=args.days, ai_only=args.ai,
+                            limit=args.limit, source=args.source, max_advisories=args.max_advisories)
     except advisories.AdvisoryError as e:
         print(f"Fetch failed: {e}", file=sys.stderr)
         sys.exit(1)
@@ -208,7 +209,11 @@ def main():
     ho_p = sub.add_parser("homes", help="Is anyone home? Rank repos by maintainer responsiveness")
     ho_p.add_argument("--repo", action="append", help="owner/name to check (repeatable); default: repos behind recent advisories")
     ho_p.add_argument("--days", type=int, default=30, help="Advisory look-back for candidates")
-    ho_p.add_argument("--ai", action="store_true", help="Only AI/MCP-related candidates")
+    ho_p.add_argument("--ai", action="store_true", help="Only AI/MCP-related candidates (advisory source)")
+    ho_p.add_argument("--source", choices=["advisories", "topic"], default="advisories",
+                      help="Candidate source: repos behind recent advisories, or the MCP topic search")
+    ho_p.add_argument("--max-advisories", type=int, default=None,
+                      help="Drop repos with more than this many published advisories (e.g. 0 for never-reported)")
     ho_p.add_argument("--limit", type=int, default=60, help="Max repos to check")
     ho_p.add_argument("--out", default="out")
     ho_p.set_defaults(func=cmd_homes)

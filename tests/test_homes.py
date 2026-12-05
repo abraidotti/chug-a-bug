@@ -108,3 +108,34 @@ def test_dominant_author_is_treated_as_hidden_maintainer(monkeypatch):
     assert _facts(monkeypatch, issues=issues)["closed_recent"] == 1        # carol only
     two = [{"user": {"login": "dave"}, "closed_at": "2026-11-20T00:00:00Z"}] * 2
     assert _facts(monkeypatch, issues=two)["closed_recent"] == 1           # too few to call dominant
+
+
+def test_advisories_total_and_zero_note(monkeypatch):
+    f = _facts(monkeypatch)
+    assert f["advisories_total"] == 3                     # all published, any age
+    none = _facts(monkeypatch, advisories=[])
+    assert none["advisories_total"] == 0
+    assert any("no advisory history" in w for w in homes.verdict(none)[1])
+
+
+def test_run_max_advisories_filter(monkeypatch):
+    # Two topic candidates; one has advisories, one has none. max_advisories=0
+    # keeps only the never-reported repo.
+    monkeypatch.setattr(homes, "topic_candidates",
+                        lambda cfg, limit: [{"repo": "o/withadv", "ids": [], "ai": True},
+                                            {"repo": "o/clean", "ids": [], "ai": True}])
+
+    def fake_check(repo, token, *a, **k):
+        base = {"repo": repo, "stars": 20, "archived": False, "pushed_days": 2,
+                "pvr": True, "credited_advisories": 0, "reporters": [], "closed_recent": 2}
+        base["advisories_total"] = 4 if repo == "o/withadv" else 0
+        return base
+
+    monkeypatch.setattr(homes, "check_repo", fake_check)
+
+    class Cfg:
+        github_token = "t"
+    kept = homes.run(Cfg(), source="topic", max_advisories=0)
+    assert [r["repo"] for r in kept] == ["o/clean"]
+    both = homes.run(Cfg(), source="topic", max_advisories=None)
+    assert {r["repo"] for r in both} == {"o/withadv", "o/clean"}

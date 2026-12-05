@@ -97,6 +97,7 @@ def check_repo(repo: str, token: str | None, s: dict = DEFAULTS,
         "archived": bool(info.get("archived")),
         "pushed_days": round(_age_days(info.get("pushed_at"), now) or 1e9),
         "pvr": (pvr or {}).get("enabled"),          # True / False / None (unknown)
+        "advisories_total": len(advs),              # all published advisories, any age
         "credited_advisories": credited,
         "reporters": sorted(reporters)[:5],
         "closed_recent": closed_recent,
@@ -110,6 +111,8 @@ def verdict(f: dict, s: dict = DEFAULTS) -> tuple[str, list[str]]:
         return "away", ["archived"]
     active = f["pushed_days"] <= s["active_days"]
     why.append(f"last push {f['pushed_days']}d ago" + ("" if active else " (inactive)"))
+    if f.get("advisories_total") == 0:
+        why.append("no advisory history (never reported here)")
     if f["credited_advisories"]:
         why.append(f"{f['credited_advisories']} advisory(ies) crediting outside reporters "
                    f"in the last year ({', '.join(f['reporters'])})")
@@ -159,14 +162,39 @@ def candidates(cfg, days: int = 30, ai_only: bool = False) -> list[dict]:
     return [c for c in out if c["ai"]] if ai_only else out
 
 
+def topic_candidates(cfg, limit: int = 60, min_stars: int = 5, max_stars: int = 800,
+                     pushed_days: int = 90) -> list[dict]:
+    """Small, active MCP-server repos from the GitHub topic search (not from
+    advisories), so repos with no advisory history can be considered."""
+    since = (datetime.now(timezone.utc) - timedelta(days=pushed_days)).strftime("%Y-%m-%d")
+    seen, out = set(), []
+    for lang in ("Python", "TypeScript", "JavaScript", "Go"):
+        q = (f"topic:mcp-server language:{lang} stars:{min_stars}..{max_stars} "
+             f"pushed:>{since} fork:false archived:false")
+        data = _get("search/repositories", cfg.github_token, q=q, sort="updated", per_page=limit)
+        for it in (data or {}).get("items", []):
+            name = it.get("full_name")
+            if name and name not in seen:
+                seen.add(name)
+                out.append({"repo": name, "ids": [], "ai": True})
+    return out
+
+
 def run(cfg, repos: list[str] | None = None, days: int = 30, ai_only: bool = False,
-        limit: int = 60) -> list[dict]:
-    cands = ([{"repo": r, "ids": [], "ai": None} for r in repos] if repos
-             else candidates(cfg, days, ai_only))[:limit]
+        limit: int = 60, source: str = "advisories", max_advisories: int | None = None) -> list[dict]:
+    if repos:
+        cands = [{"repo": r, "ids": [], "ai": None} for r in repos]
+    elif source == "topic":
+        cands = topic_candidates(cfg, limit)
+    else:
+        cands = candidates(cfg, days, ai_only)
+    cands = cands[:limit]
     out = []
     for c in cands:
         f = check_repo(c["repo"], cfg.github_token)
         if not f:
+            continue
+        if max_advisories is not None and f["advisories_total"] > max_advisories:
             continue
         f["verdict"], f["why"] = verdict(f)
         f["advisory_ids"], f["ai"] = c["ids"][:3], c["ai"]
