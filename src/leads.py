@@ -61,6 +61,7 @@ def write_lead(root: Path, item: dict) -> str:
         "severity": item.get("severity"),
         "cwes": item.get("cwes", []),
         "score": item["score"],
+        "reasons": item.get("reasons", []),
         "ai_related": bool(item.get("ai_related")),
         "disclosed_at": item.get("disclosed_at"),
         "advisory_url": item.get("url"),
@@ -71,11 +72,21 @@ def write_lead(root: Path, item: dict) -> str:
         "status_changed_at": now,
     }
     commits = "\n".join(f"- {u}" for u in item.get("fix_commits", [])) or "- (none listed)"
+    lo = item.get("leftover")
+    if lo and lo["hits"]:
+        leftover_md = (f"## Leftover check (candidates, unverified)\n\n"
+                       f"{lo['hits']} line(s) at the project's default branch have the same shape as code "
+                       f"the fix removed. First hits: " + ", ".join(f"`{w}`" for w in lo["where"]) + "\n\n")
+    elif lo:
+        leftover_md = "## Leftover check\n\nNo line at HEAD matches the shape of what the fix removed.\n\n"
+    else:
+        leftover_md = ""
     body = (
         f"# {item['title']}\n\n"
         f"**Why it ranked:** {'; '.join(item.get('reasons', []))}\n\n"
         f"## Advisory summary\n\n{(item.get('summary') or '')[:1500]}\n\n"
         f"## Fix commits (the pattern to look for)\n\n{commits}\n\n"
+        f"{leftover_md}"
         f"## Next steps\n\n"
         f"- [ ] Decide: label the issue `pursue`, `watch` or `drop`\n"
         f"- [ ] Research it with Claude (see this repo's CLAUDE.md)\n"

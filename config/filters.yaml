@@ -72,6 +72,13 @@ advisories:
     per_package_cap: 2        # show at most this many leads per package
     ai_keyword_points: 20     # AI/MCP keyword in title/summary/package name
     ai_marker_points: 15      # repo has CLAUDE.md / AGENTS.md / .cursorrules ...
+    partial_fix_points: 20    # advisory says the fix was incomplete / bypassed
+    leftover_few_points: 20   # 1-2 lines at HEAD match what the fix removed
+    leftover_many_points: 30  # 3+ lines match
+    leftover_none_points: -10 # clean scan: probably nothing left to find
+    crowded_two_points: -10   # 2 other advisories for the package within 30 days
+    crowded_many_points: -20  # 3+ within 30 days
+    swept_by_points: -10      # same credited researcher on 2+ others in the burst
     # fresh_days: 3
     # fresh_points: 15
     # cwe_weights: {CWE-22: 70, CWE-190: 65}   # replaces the default table
