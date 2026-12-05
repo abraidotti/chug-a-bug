@@ -59,6 +59,14 @@ DEFAULTS = {
     "huge_repo": {"min_stars": 20000, "points": -10},
     "small_fix": {"max_files": 2, "max_changes": 40, "points": 15},
     "medium_fix": {"max_files": 5, "max_changes": 100, "points": 8},
+    # Fix shape (see enrich.shape_facts). Independent of fix size: it asks what
+    # KIND of fix it was. A narrow in-place check suggests the maintainer did
+    # not look around (leftover plausible, bonus); a fix that adds or reroutes
+    # through a guard was itself the sweep (leftover unlikely, penalty).
+    # Weights are a starting guess -- let `outcomes` calibrate them once some
+    # GO/MAYBE verdicts exist to contrast against.
+    "fix_shape": {"local_check_points": 15, "centralized_points": -20,
+                  "max_src_files_local": 2, "many_src_files": 4},
     "per_package_cap": 2,
 }
 
@@ -137,6 +145,24 @@ def pre_score(item: dict, cfg) -> dict:
     return {**item, "score": score, "reasons": reasons}
 
 
+def classify_fix_shape(fix: dict | None, s: dict) -> str | None:
+    """'local_check' (narrow in-place fix, leftover plausible), 'centralized'
+    (a guard added or rerouted through, leftover unlikely), 'neutral', or None
+    when the fix commit carried no shape facts.
+
+    'centralized' wins over 'local_check': a fix that reroutes into a guard
+    often also adds an `if`, but the reroute is what makes it a sweep."""
+    if not fix or "src_files" not in fix:
+        return None
+    c = s["fix_shape"]
+    if fix.get("new_guard_file") or fix.get("routes_to_guard") or fix["src_files"] >= c["many_src_files"]:
+        return "centralized"
+    if (0 < fix["src_files"] <= c["max_src_files_local"]
+            and not fix.get("added_src_files") and fix.get("adds_check")):
+        return "local_check"
+    return "neutral"
+
+
 def apply_enrichment(item: dict, cfg, fix: dict | None, markers: list[str] | None,
                      info: dict | None = None, history: dict | None = None,
                      leftover: dict | None = None) -> dict:
@@ -163,6 +189,16 @@ def apply_enrichment(item: dict, cfg, fix: dict | None, markers: list[str] | Non
                 score += t["points"]
                 reasons.append(f"{label} ({fix['files']} files, {fix['changes']} lines) +{t['points']}")
                 break
+
+    shape = classify_fix_shape(fix, s)
+    if shape == "local_check":
+        pts = s["fix_shape"]["local_check_points"]
+        score += pts
+        reasons.append(f"local in-place check, no new guard file +{pts}")
+    elif shape == "centralized":
+        pts = s["fix_shape"]["centralized_points"]
+        score += pts
+        reasons.append(f"centralized fix (guard added or rerouted through) {pts:+d}")
 
     if history and history.get("same_cwe"):
         n = history["same_cwe"]
@@ -200,8 +236,8 @@ def apply_enrichment(item: dict, cfg, fix: dict | None, markers: list[str] | Non
         reasons.append(f"AI config in repo ({', '.join(markers)}) +{pts}")
 
     return {**item, "score": score, "reasons": reasons, "fix_stats": fix,
-            "ai_markers": markers or [], "repo_info": info, "history": history,
-            "leftover": leftover}
+            "fix_shape": shape, "ai_markers": markers or [], "repo_info": info,
+            "history": history, "leftover": leftover}
 
 
 def group_by_package(items: list[dict], cap: int) -> list[dict]:
