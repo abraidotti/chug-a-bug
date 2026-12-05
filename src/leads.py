@@ -164,11 +164,13 @@ def build_digest(date: str, result: dict, new_leads: list[dict], prev: dict | No
 
     lines += ["## New leads", ""]
     if new_leads:
-        lines += ["| # | Score | Lead | Package | Why |", "|--|--|--|--|--|"]
+        # A list rather than a table: tables are unreadable on a phone.
         for n, i in enumerate(new_leads, 1):
             pkg = i["packages"][0]["name"] if i.get("packages") else "?"
-            why = "; ".join(i["reasons"])
-            lines.append(f"| {n} | {i['score']} | {i['id']}: {i['title'][:80]} | {pkg} | {why} |")
+            ai = " 🤖" if i.get("ai_related") else ""
+            lines += [f"{n}. **{i['score']}** `{pkg}`{ai}: {i['title']}",
+                      f"   {i['id']} · {i['severity']} · {', '.join(i['cwes'])}",
+                      f"   {'; '.join(i['reasons'])}", ""]
     else:
         lines.append("No new leads this week.")
     lines += [""]
