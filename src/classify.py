@@ -1,7 +1,9 @@
 """Gates reports by weakness/severity, then scores survivors with Haiku."""
 import json
 import re
+import sys
 
+import anthropic
 from anthropic import Anthropic
 
 from .config import Config
@@ -86,6 +88,12 @@ def triage(items: list, cfg: Config, client: Anthropic) -> list:
     for item in items:
         if not gate(item, cfg):
             continue
-        results.append(score(item, cfg, client))
+        try:
+            results.append(score(item, cfg, client))
+        except (anthropic.AuthenticationError, anthropic.PermissionDeniedError):
+            raise  # every call will fail the same way; stop now
+        except anthropic.APIError as e:
+            # Skipped items aren't stubbed, so the next pull retries them.
+            print(f"  ! scoring failed, skipping {item['id']}: {e}", file=sys.stderr)
     results.sort(key=lambda r: r["score"], reverse=True)
     return results

@@ -33,11 +33,17 @@ def lead_dir(root: Path, item: dict) -> Path:
     return Path(root) / "targets" / slug_package(item) / _SAFE.sub("-", item["id"])
 
 
+def rel_lead_path(root: Path, item: dict) -> str:
+    """Lead folder relative to the research repo, always with forward slashes
+    (it ends up in issue bodies and URLs, whatever OS wrote it)."""
+    return lead_dir(root, item).relative_to(Path(root)).as_posix()
+
+
 def already_exists(root: Path, item: dict) -> bool:
     return (lead_dir(root, item) / "lead.md").exists()
 
 
-def write_lead(root: Path, item: dict) -> Path:
+def write_lead(root: Path, item: dict) -> str:
     """Create the lead folder. Returns its path relative to the research repo."""
     d = lead_dir(root, item)
     (d / "poc").mkdir(parents=True, exist_ok=True)
@@ -74,11 +80,12 @@ def write_lead(root: Path, item: dict) -> Path:
         f"- [ ] Decide: label the issue `pursue`, `watch` or `drop`\n"
         f"- [ ] Research it with Claude (see this repo's CLAUDE.md)\n"
     )
-    (d / "lead.md").write_text(frontmatter.dumps(frontmatter.Post(body, **meta)) + "\n")
+    (d / "lead.md").write_text(frontmatter.dumps(frontmatter.Post(body, **meta)) + "\n",
+                                encoding="utf-8")
     notes = d / "notes.md"
     if not notes.exists():
-        notes.write_text(f"# Notes: {item['id']}\n\n")
-    return d.relative_to(Path(root))
+        notes.write_text(f"# Notes: {item['id']}\n\n", encoding="utf-8")
+    return rel_lead_path(root, item)
 
 
 def set_status(root: Path, lead_path: str, status: str) -> str:
@@ -87,7 +94,8 @@ def set_status(root: Path, lead_path: str, status: str) -> str:
         raise ValueError(f"status must be one of {STATUSES}")
     root = Path(root).resolve()
     folder = (root / lead_path).resolve()
-    if not str(folder).startswith(str(root / "targets") + "/"):
+    targets = root / "targets"
+    if folder == targets or not folder.is_relative_to(targets):
         raise ValueError("lead path must be inside targets/")
     lead_file = folder / "lead.md"
     if not lead_file.exists():
@@ -96,7 +104,7 @@ def set_status(root: Path, lead_path: str, status: str) -> str:
     old = post.get("status", "new")
     post["status"] = status
     post["status_changed_at"] = _now()
-    lead_file.write_text(frontmatter.dumps(post) + "\n")
+    lead_file.write_text(frontmatter.dumps(post) + "\n", encoding="utf-8")
     return old
 
 
@@ -116,14 +124,15 @@ def write_snapshot(root: Path, all_items: list[dict], date: str) -> Path:
     snap_dir.mkdir(exist_ok=True)
     path = snap_dir / f"{date}.json"
     path.write_text(json.dumps({"date": date, "count": len(all_items),
-                                "items": [_compact(i) for i in all_items]}, indent=1) + "\n")
+                                "items": [_compact(i) for i in all_items]}, indent=1) + "\n",
+                    encoding="utf-8")
     return path
 
 
 def previous_snapshot(root: Path, date: str) -> dict | None:
     snap_dir = Path(root) / "snapshots"
     older = sorted(p for p in snap_dir.glob("*.json") if p.stem < date) if snap_dir.exists() else []
-    return json.loads(older[-1].read_text()) if older else None
+    return json.loads(older[-1].read_text(encoding="utf-8")) if older else None
 
 
 def stale_watch_leads(root: Path, stale_days: int) -> list[dict]:
@@ -140,7 +149,7 @@ def stale_watch_leads(root: Path, stale_days: int) -> list[dict]:
         age = (datetime.now(timezone.utc) - changed).days
         if age >= stale_days:
             out.append({"id": post.get("id"), "program": post.get("program"), "days": age,
-                        "path": str(f.parent.relative_to(Path(root)))})
+                        "path": f.parent.relative_to(Path(root)).as_posix()})
     return sorted(out, key=lambda x: -x["days"])
 
 
@@ -189,9 +198,10 @@ def build_digest(date: str, result: dict, new_leads: list[dict], prev: dict | No
     return "\n".join(lines) + "\n"
 
 
-def build_issue(item: dict, rel_path: Path, repo_url: str | None = None) -> dict:
+def build_issue(item: dict, rel_path: str, repo_url: str | None = None) -> dict:
+    rel_path = Path(rel_path).as_posix()
     pkg = item["packages"][0] if item.get("packages") else {}
-    link = f"{repo_url}/tree/main/{rel_path}" if repo_url else str(rel_path)
+    link = f"{repo_url}/tree/main/{rel_path}" if repo_url else rel_path
     commits = "\n".join(f"- {u}" for u in item.get("fix_commits", [])) or "- (none listed)"
     body = (
         f"**Score {item['score']}**: {'; '.join(item['reasons'])}\n\n"
@@ -203,4 +213,4 @@ def build_issue(item: dict, rel_path: Path, repo_url: str | None = None) -> dict
         f"<!-- lead-path: {rel_path} -->\n"
     )
     return {"title": f"[{item['score']}] {item['id']} {pkg.get('name', '')}: {item['title']}"[:200],
-            "body": body, "labels": ["lead"], "path": str(rel_path)}
+            "body": body, "labels": ["lead"], "path": rel_path}

@@ -57,7 +57,7 @@ def load_config(require_key: bool = True, require_research_repo: bool = True) ->
             "RESEARCH_REPO_PATH not set. Point it at your h1-research checkout in .env."
         )
 
-    with open(ROOT / "config" / "filters.yaml") as f:
+    with open(ROOT / "config" / "filters.yaml", encoding="utf-8") as f:
         filters = yaml.safe_load(f)
 
     adv = filters.get("advisories", {}) or {}

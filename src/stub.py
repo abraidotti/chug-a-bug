@@ -42,8 +42,8 @@ def write_stub(item: dict, cfg: Config) -> Path:
     }
 
     for template_name in ("lead.md", "scope.md", "notes.md"):
-        template_text = (ROOT / "templates" / template_name).read_text()
+        template_text = (ROOT / "templates" / template_name).read_text(encoding="utf-8")
         rendered = template_text.format(**fields)
-        (target_dir / template_name).write_text(rendered)
+        (target_dir / template_name).write_text(rendered, encoding="utf-8")
 
     return target_dir
