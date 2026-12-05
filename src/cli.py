@@ -6,6 +6,7 @@
   set-status  set a lead's status (used when you label an issue)
   pull        (older) HackerOne Hacktivity triage with the Anthropic API
   backlog     show ranked open leads
+  homes       is anyone home? rank repos by whether a private report would be answered
 """
 import argparse
 import json
@@ -142,6 +143,27 @@ def cmd_pull(args):
         print(f"  + score={item['score']:<4} {item['title']}{tag}\n    -> {path}")
 
 
+def cmd_homes(args):
+    """Rank repos (from recent advisories, or --repo) by maintainer responsiveness."""
+    from . import homes
+    cfg = load_config(require_key=False, require_research_repo=False)
+    if not cfg.github_token:
+        print("homes needs GITHUB_TOKEN (several API calls per repo).", file=sys.stderr)
+        sys.exit(1)
+    try:
+        results = homes.run(cfg, repos=args.repo, days=args.days, ai_only=args.ai, limit=args.limit)
+    except advisories.AdvisoryError as e:
+        print(f"Fetch failed: {e}", file=sys.stderr)
+        sys.exit(1)
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "homes.md").write_text(homes.render(results), encoding="utf-8")
+    (out / "homes.json").write_text(json.dumps(results, indent=1), encoding="utf-8")
+    n = {v: sum(1 for r in results if r["verdict"] == v) for v in ("home", "maybe", "away")}
+    print(f"{len(results)} repos: {n['home']} home, {n['maybe']} maybe, {n['away']} away. "
+          f"Report: {out / 'homes.md'}")
+
+
 def cmd_backlog(args):
     cfg = load_config()
     print_backlog(cfg, include_stale=args.include_stale)
@@ -182,6 +204,14 @@ def main():
     oc_p = sub.add_parser("outcomes", help="Which scoring signals predicted GO / NO-GO verdicts")
     oc_p.add_argument("--research-path", default=None)
     oc_p.set_defaults(func=cmd_outcomes)
+
+    ho_p = sub.add_parser("homes", help="Is anyone home? Rank repos by maintainer responsiveness")
+    ho_p.add_argument("--repo", action="append", help="owner/name to check (repeatable); default: repos behind recent advisories")
+    ho_p.add_argument("--days", type=int, default=30, help="Advisory look-back for candidates")
+    ho_p.add_argument("--ai", action="store_true", help="Only AI/MCP-related candidates")
+    ho_p.add_argument("--limit", type=int, default=60, help="Max repos to check")
+    ho_p.add_argument("--out", default="out")
+    ho_p.set_defaults(func=cmd_homes)
 
     backlog_p = sub.add_parser("backlog", help="Show ranked open leads")
     backlog_p.add_argument("--include-stale", action="store_true")
