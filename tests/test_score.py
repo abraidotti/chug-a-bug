@@ -91,5 +91,57 @@ def test_package_history_counts_shared_cwes_and_excludes_self(monkeypatch):
 
     monkeypatch.setattr(enrich.requests, "get", lambda *a, **k: R())
     h = enrich.package_history(item, None)
-    assert h == {"same_cwe": 1, "cwe": "CWE-190", "ids": ["CVE-A"]}
+    assert h["same_cwe"] == 1 and h["cwe"] == "CWE-190" and h["ids"] == ["CVE-A"]
+    assert h["recent"] == 0       # no published_at on the fixtures: treated as older
     assert enrich.package_history({"packages": [], "cwes": ["CWE-1"]}, None) is None
+
+
+def test_package_history_splits_burst_from_older_repeats(monkeypatch):
+    item = {**normalize(FIXTURE), "disclosed_at": "2026-12-01T00:00:00Z",
+            "credits": [{"login": "alice", "type": "finder"}]}
+    mk = lambda gid, day, cwe, who: {"ghsa_id": gid, "cve_id": None, "published_at": day,
+                                     "cwes": [{"cwe_id": cwe}],
+                                     "credits": [{"user": {"login": who}}]}
+
+    class R:
+        status_code = 200
+        def json(self):
+            return [mk("GHSA-1", "2026-11-25T00:00:00Z", "CWE-22", "alice"),   # burst
+                    mk("GHSA-2", "2026-11-28T00:00:00Z", "CWE-79", "alice"),   # burst
+                    mk("GHSA-3", "2026-12-02T00:00:00Z", "CWE-1", "bob"),      # burst
+                    mk("GHSA-4", "2026-03-01T00:00:00Z", "CWE-190", "carol")]  # older repeat
+
+    monkeypatch.setattr(enrich.requests, "get", lambda *a, **k: R())
+    h = enrich.package_history(item, None)
+    assert h["recent"] == 3 and h["same_cwe"] == 1 and h["ids"] == ["GHSA-4"]
+    assert h["swept_by"] == "alice" and h["swept_count"] == 2
+
+
+def test_crowded_and_swept_penalties_replace_the_repeat_bonus():
+    base = score.pre_score(_item(), _cfg())
+    two = score.apply_enrichment(base, _cfg(), None, None, None, {"recent": 2, "same_cwe": 0})
+    many = score.apply_enrichment(base, _cfg(), None, None, None,
+                                  {"recent": 4, "same_cwe": 0, "swept_by": "alice", "swept_count": 2})
+    assert two["score"] == base["score"] - 10
+    assert many["score"] == base["score"] - 20 - 10
+    assert any("crowded: 4" in r for r in many["reasons"])
+    assert any("already swept by alice" in r for r in many["reasons"])
+
+
+def test_partial_fix_keywords():
+    plain = score.pre_score(_item(), _cfg())
+    inc = score.pre_score({**_item(), "summary": "The fix for CVE-2026-1 was incomplete; a bypass remains."}, _cfg())
+    assert inc["score"] == plain["score"] + 20
+    assert any("possible incomplete fix" in r for r in inc["reasons"])
+    assert score.partial_fix_hit({"title": "Variant of CVE-2025-9 in parser", "summary": ""})
+    assert not score.partial_fix_hit({"title": "Regression tests added", "summary": "nothing"})
+
+
+def test_leftover_points():
+    base = score.pre_score(_item(), _cfg())
+    f = lambda n: score.apply_enrichment(base, _cfg(), None, None, None, None,
+                                         {"patterns": 2, "hits": n, "where": ["a.py:1"]})
+    assert f(0)["score"] == base["score"] - 10
+    assert f(2)["score"] == base["score"] + 20
+    assert f(5)["score"] == base["score"] + 30
+    assert score.apply_enrichment(base, _cfg(), None, None, None, None, None)["score"] == base["score"]

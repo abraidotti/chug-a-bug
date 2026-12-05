@@ -96,6 +96,17 @@ def cmd_set_status(args):
     print(f"{args.lead_path}: {old} -> {args.status}")
 
 
+def cmd_outcomes(args):
+    """Tally researched-lead verdicts per scoring signal."""
+    from . import outcomes
+    cfg = load_config(require_key=False, require_research_repo=False)
+    root = Path(args.research_path or cfg.research_repo_path or "")
+    if not str(root) or not root.exists():
+        print("Research repo not found: pass --research-path or set RESEARCH_REPO_PATH.", file=sys.stderr)
+        sys.exit(1)
+    print(outcomes.render(outcomes.tally(root)))
+
+
 def cmd_pull(args):
     # Imported here so commands that don't use the Anthropic API (advisories,
     # backlog) still run without the `anthropic` package or an API key.
@@ -138,7 +149,7 @@ def cmd_backlog(args):
 
 def _add_pipeline_args(p):
     p.add_argument("--days", type=int, default=None, help="Look-back window (default: config)")
-    p.add_argument("--no-enrich", action="store_true", help="Skip fix-size, repo-size and AI-marker lookups")
+    p.add_argument("--no-enrich", action="store_true", help="Skip fix-size, repo-size, AI-marker, history and leftover lookups")
 
 
 def main():
@@ -167,6 +178,10 @@ def main():
     st_p.add_argument("--lead-path", required=True, help="e.g. targets/pip__foo/CVE-2026-1")
     st_p.add_argument("--status", required=True)
     st_p.set_defaults(func=cmd_set_status)
+
+    oc_p = sub.add_parser("outcomes", help="Which scoring signals predicted GO / NO-GO verdicts")
+    oc_p.add_argument("--research-path", default=None)
+    oc_p.set_defaults(func=cmd_outcomes)
 
     backlog_p = sub.add_parser("backlog", help="Show ranked open leads")
     backlog_p.add_argument("--include-stale", action="store_true")

@@ -3,7 +3,7 @@
 Used by both the `advisories` (print) and `digest` (write to the research
 repo) commands so they always agree.
 """
-from . import advisories, enrich, score
+from . import advisories, enrich, leftover, score
 
 
 def run(cfg, days: int | None = None, enrich_on: bool = True) -> dict:
@@ -40,6 +40,7 @@ def run(cfg, days: int | None = None, enrich_on: bool = True) -> dict:
                 enrich.repo_ai_markers(enrich.owner_repo(i), cfg.github_token),
                 enrich.repo_info(enrich.owner_repo(i), cfg.github_token),
                 enrich.package_history(i, cfg.github_token),
+                leftover.leftover_check(i, cfg.github_token, enrich.owner_repo(i)),
             )
             for i in kept
         ]

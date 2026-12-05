@@ -6,6 +6,7 @@ unauthenticated limit would run out). Every function tolerates failure and
 returns None, so a rate limit never breaks a run.
 """
 import re
+from datetime import datetime
 
 import requests
 
@@ -69,14 +70,30 @@ def repo_info(repo: str | None, token: str | None) -> dict | None:
         return None
 
 
-def package_history(item: dict, token: str | None) -> dict | None:
-    """Earlier advisories for the same package that share a weakness class with
-    this one (one API call). {'same_cwe': n, 'ids': [...], 'cwe': 'CWE-22'}.
-    None if the lookup failed. A repeat means the mistake was fixed in one
-    place and may still be elsewhere, or that the project is already being
-    watched closely; either way it is worth a look."""
+def _days_apart(a: str | None, b: str | None) -> float | None:
+    try:
+        fa = datetime.fromisoformat(a.replace("Z", "+00:00"))
+        fb = datetime.fromisoformat(b.replace("Z", "+00:00"))
+    except (ValueError, AttributeError):
+        return None
+    return abs((fa - fb).total_seconds()) / 86400
+
+
+def package_history(item: dict, token: str | None, burst_days: int = 30) -> dict | None:
+    """Other advisories for the same package (one API call), split two ways:
+
+      same_cwe / cwe / ids : OLDER advisories (more than `burst_days` apart)
+          sharing a weakness class. The mistake was fixed in one place before
+          and may still be elsewhere. A bonus.
+      recent / recent_ids  : advisories within `burst_days` of this one, any
+          weakness. A burst means the project is being swept right now. A
+          penalty.
+      swept_by / swept_count : a researcher credited on this advisory who is
+          also credited on other advisories in the burst.
+
+    None if the lookup failed."""
     pkg = item["packages"][0] if item.get("packages") else {}
-    if not pkg.get("name") or not pkg.get("ecosystem") or not item.get("cwes"):
+    if not pkg.get("name") or not pkg.get("ecosystem"):
         return None
     try:
         r = requests.get(f"{API}/advisories", headers=_headers(token), timeout=30, params={
@@ -87,8 +104,15 @@ def package_history(item: dict, token: str | None) -> dict | None:
         others = [a for a in r.json() if a.get("ghsa_id") != item.get("ghsa_id")]
     except (requests.RequestException, ValueError):
         return None
-    mine = set(item["cwes"])
-    shared = [a for a in others if mine & {c.get("cwe_id") for c in a.get("cwes") or []}]
+
+    def apart(a):
+        return _days_apart(a.get("published_at"), item.get("disclosed_at"))
+
+    recent = [a for a in others if (apart(a) is not None and apart(a) <= burst_days)]
+    older = [a for a in others if a not in recent]
+
+    mine = set(item.get("cwes") or [])
+    shared = [a for a in older if mine & {c.get("cwe_id") for c in a.get("cwes") or []}]
     cwe = None
     if shared:
         counts = {}
@@ -97,8 +121,18 @@ def package_history(item: dict, token: str | None) -> dict | None:
                 if c.get("cwe_id") in mine:
                     counts[c["cwe_id"]] = counts.get(c["cwe_id"], 0) + 1
         cwe = max(counts, key=counts.get)
-    return {"same_cwe": len(shared), "cwe": cwe,
-            "ids": [a.get("cve_id") or a.get("ghsa_id") for a in shared][:5]}
+
+    swept_by, swept_count = None, 0
+    for login in (c["login"] for c in item.get("credits", [])):
+        n = sum(1 for a in recent
+                if login in {(c.get("user") or {}).get("login") for c in a.get("credits") or []})
+        if n > swept_count:
+            swept_by, swept_count = login, n
+
+    ident = lambda a: a.get("cve_id") or a.get("ghsa_id")
+    return {"same_cwe": len(shared), "cwe": cwe, "ids": [ident(a) for a in shared][:5],
+            "recent": len(recent), "recent_ids": [ident(a) for a in recent][:5],
+            "swept_by": swept_by, "swept_count": swept_count}
 
 
 def repo_ai_markers(repo: str | None, token: str | None) -> list[str] | None:

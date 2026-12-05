@@ -11,6 +11,12 @@ Signals:
   - fix size         : a small fix diff means the pattern is easy to spot
   - ai_markers       : the repo has AI-assistant config files (CLAUDE.md,
                        AGENTS.md, .cursorrules, ...), a hint of AI-assisted code
+  - partial fix      : the advisory says the fix was incomplete or a bypass
+  - leftover check   : the shape of code the fix removed still appears at HEAD
+                       (src/leftover.py); a clean scan lowers the score
+  - repeat / crowded : older same-weakness advisories in the package raise the
+                       score; a burst of advisories or one researcher sweeping
+                       the project lowers it
 """
 import re
 from datetime import datetime, timezone
@@ -34,9 +40,17 @@ DEFAULTS = {
     "ai_marker_points": 15,
     # AI-config files are common in big, heavily audited projects too, so the
     # marker only counts in full for repos below this many stars.
-    # Earlier advisories in the same package with the same weakness class.
+    # Older advisories (beyond the burst window) in the same package with the
+    # same weakness class: the mistake may be fixed in one place only.
     "repeat_one_points": 10,
     "repeat_many_points": 15,
+    # A burst of advisories around this one means the project is being swept.
+    "crowded_two_points": -10, "crowded_many_points": -20,
+    "swept_by_points": -10,
+    # The advisory text itself says the fix was incomplete or got bypassed.
+    "partial_fix_points": 20,
+    # Leftover check: lines at HEAD with the shape of what the fix removed.
+    "leftover_few_points": 20, "leftover_many_points": 30, "leftover_none_points": -10,
     "ai_marker_full_below_stars": 5000,
     "ai_marker_points_large_repo": 5,
     # Repo size (stars): small = less picked over, huge = heavily audited.
@@ -72,6 +86,21 @@ def keyword_hit(text: str, keywords: list[str]) -> str | None:
     return None
 
 
+_PARTIAL_FIX = re.compile(
+    r"incomplete (?:fix|patch|mitigation)|insufficient (?:fix|patch)|"
+    r"(?:fix|patch)(?: for [^.;]{1,40}?)? (?:was |is )?(?:incomplete|insufficient|bypassable|bypassed)|"
+    r"bypass(?:es|ed)? (?:of |for )?(?:the )?(?:fix|patch|mitigation|CVE-|GHSA-)|"
+    r"(?:fix|patch) bypass|variant of (?:CVE-|GHSA-)|"
+    r"(?:previous|earlier|prior) (?:fix|patch)|incorrectly fixed|"
+    r"follow-?up (?:to|fix for) (?:CVE-|GHSA-)",
+    re.IGNORECASE)
+
+
+def partial_fix_hit(item: dict) -> str | None:
+    m = _PARTIAL_FIX.search(f"{item.get('title', '')} {item.get('summary', '')}")
+    return m.group(0) if m else None
+
+
 def pre_score(item: dict, cfg) -> dict:
     """Score from advisory data alone (no extra network calls)."""
     s = settings(cfg)
@@ -100,12 +129,18 @@ def pre_score(item: dict, cfg) -> dict:
         score += s["ai_keyword_points"]
         reasons.append(f"AI/MCP keyword '{hit}' +{s['ai_keyword_points']}")
 
+    pf = partial_fix_hit(item)
+    if pf:
+        score += s["partial_fix_points"]
+        reasons.append(f"possible incomplete fix ('{pf}') +{s['partial_fix_points']}")
+
     return {**item, "score": score, "reasons": reasons}
 
 
 def apply_enrichment(item: dict, cfg, fix: dict | None, markers: list[str] | None,
-                     info: dict | None = None, history: dict | None = None) -> dict:
-    """Add repo-size, fix-size, AI-marker and repeat-advisory points."""
+                     info: dict | None = None, history: dict | None = None,
+                     leftover: dict | None = None) -> dict:
+    """Add repo-size, fix-size, AI-marker, repeat/crowded and leftover points."""
     s = settings(cfg)
     score, reasons = item["score"], list(item["reasons"])
     stars = info["stars"] if info else None
@@ -136,6 +171,28 @@ def apply_enrichment(item: dict, cfg, fix: dict | None, markers: list[str] | Non
         reasons.append(f"repeat: {n} earlier {history['cwe']} advisor{'y' if n == 1 else 'ies'} "
                        f"in this package +{pts}")
 
+    if history:
+        n = history.get("recent", 0)
+        if n >= 2:
+            pts = s["crowded_many_points"] if n >= 3 else s["crowded_two_points"]
+            score += pts
+            reasons.append(f"crowded: {n} other advisories within 30 days {pts:+d}")
+        if history.get("swept_count", 0) >= 2:
+            score += s["swept_by_points"]
+            reasons.append(f"already swept by {history['swept_by']} "
+                           f"({history['swept_count']} others) {s['swept_by_points']:+d}")
+
+    if leftover:
+        n = leftover["hits"]
+        if n >= 3:
+            pts, label = s["leftover_many_points"], f"{n} lines at HEAD match what the fix removed"
+        elif n >= 1:
+            pts, label = s["leftover_few_points"], f"{n} line{'s' if n > 1 else ''} at HEAD match what the fix removed"
+        else:
+            pts, label = s["leftover_none_points"], "no line at HEAD matches what the fix removed"
+        score += pts
+        reasons.append(f"leftover check: {label} {pts:+d}")
+
     if markers:
         large = stars is not None and stars >= s["ai_marker_full_below_stars"]
         pts = s["ai_marker_points_large_repo"] if large else s["ai_marker_points"]
@@ -143,7 +200,8 @@ def apply_enrichment(item: dict, cfg, fix: dict | None, markers: list[str] | Non
         reasons.append(f"AI config in repo ({', '.join(markers)}) +{pts}")
 
     return {**item, "score": score, "reasons": reasons, "fix_stats": fix,
-            "ai_markers": markers or [], "repo_info": info, "history": history}
+            "ai_markers": markers or [], "repo_info": info, "history": history,
+            "leftover": leftover}
 
 
 def group_by_package(items: list[dict], cap: int) -> list[dict]:
