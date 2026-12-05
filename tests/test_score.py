@@ -65,3 +65,31 @@ def test_repo_size_changes_score_and_scales_ai_marker():
     assert any("small repo" in r for r in small["reasons"])
     assert any("very large repo" in r for r in huge["reasons"])
     assert score.apply_enrichment(base, _cfg(), None, None, None)["score"] == base["score"]
+
+
+def test_repeat_advisory_points_and_reason():
+    base = score.pre_score(_item(), _cfg())
+    one = score.apply_enrichment(base, _cfg(), None, None, None, {"same_cwe": 1, "cwe": "CWE-190", "ids": ["CVE-1"]})
+    many = score.apply_enrichment(base, _cfg(), None, None, None, {"same_cwe": 3, "cwe": "CWE-190", "ids": []})
+    none = score.apply_enrichment(base, _cfg(), None, None, None, {"same_cwe": 0, "cwe": None, "ids": []})
+    assert one["score"] == base["score"] + 10 and many["score"] == base["score"] + 15
+    assert none["score"] == base["score"]
+    assert any("repeat: 1 earlier CWE-190 advisory" in r for r in one["reasons"])
+
+
+def test_package_history_counts_shared_cwes_and_excludes_self(monkeypatch):
+    item = normalize(FIXTURE)  # CWE-190, CWE-787
+
+    class R:
+        status_code = 200
+        def json(self):
+            return [
+                {"ghsa_id": FIXTURE["ghsa_id"], "cve_id": FIXTURE["cve_id"], "cwes": [{"cwe_id": "CWE-190"}]},
+                {"ghsa_id": "GHSA-a", "cve_id": "CVE-A", "cwes": [{"cwe_id": "CWE-190"}]},
+                {"ghsa_id": "GHSA-b", "cve_id": None, "cwes": [{"cwe_id": "CWE-22"}]},
+            ]
+
+    monkeypatch.setattr(enrich.requests, "get", lambda *a, **k: R())
+    h = enrich.package_history(item, None)
+    assert h == {"same_cwe": 1, "cwe": "CWE-190", "ids": ["CVE-A"]}
+    assert enrich.package_history({"packages": [], "cwes": ["CWE-1"]}, None) is None

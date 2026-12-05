@@ -1,8 +1,7 @@
 name: advisories
 
-# Minimal, read-only run of the advisory fetcher. No secrets, no writes, no
-# schedule yet. The push trigger on the feature branch is temporary, so the
-# first live test happens as soon as the branch is pushed.
+# Read-only run of the advisory ranking, for trying out scoring changes on a
+# branch. No secrets, no writes, no schedule: run it by hand with --ref <branch>.
 on:
   workflow_dispatch:
     inputs:
@@ -10,9 +9,6 @@ on:
         description: "Look-back window in days"
         required: false
         default: "7"
-  push:
-    branches: [feat/advisory-source]
-    paths: [".github/workflows/advisories.yml"]
 
 permissions:
   contents: read

@@ -34,6 +34,9 @@ DEFAULTS = {
     "ai_marker_points": 15,
     # AI-config files are common in big, heavily audited projects too, so the
     # marker only counts in full for repos below this many stars.
+    # Earlier advisories in the same package with the same weakness class.
+    "repeat_one_points": 10,
+    "repeat_many_points": 15,
     "ai_marker_full_below_stars": 5000,
     "ai_marker_points_large_repo": 5,
     # Repo size (stars): small = less picked over, huge = heavily audited.
@@ -101,8 +104,8 @@ def pre_score(item: dict, cfg) -> dict:
 
 
 def apply_enrichment(item: dict, cfg, fix: dict | None, markers: list[str] | None,
-                     info: dict | None = None) -> dict:
-    """Add repo-size, fix-size and AI-marker points to a pre-scored item."""
+                     info: dict | None = None, history: dict | None = None) -> dict:
+    """Add repo-size, fix-size, AI-marker and repeat-advisory points."""
     s = settings(cfg)
     score, reasons = item["score"], list(item["reasons"])
     stars = info["stars"] if info else None
@@ -126,6 +129,13 @@ def apply_enrichment(item: dict, cfg, fix: dict | None, markers: list[str] | Non
                 reasons.append(f"{label} ({fix['files']} files, {fix['changes']} lines) +{t['points']}")
                 break
 
+    if history and history.get("same_cwe"):
+        n = history["same_cwe"]
+        pts = s["repeat_many_points"] if n >= 2 else s["repeat_one_points"]
+        score += pts
+        reasons.append(f"repeat: {n} earlier {history['cwe']} advisor{'y' if n == 1 else 'ies'} "
+                       f"in this package +{pts}")
+
     if markers:
         large = stars is not None and stars >= s["ai_marker_full_below_stars"]
         pts = s["ai_marker_points_large_repo"] if large else s["ai_marker_points"]
@@ -133,7 +143,7 @@ def apply_enrichment(item: dict, cfg, fix: dict | None, markers: list[str] | Non
         reasons.append(f"AI config in repo ({', '.join(markers)}) +{pts}")
 
     return {**item, "score": score, "reasons": reasons, "fix_stats": fix,
-            "ai_markers": markers or [], "repo_info": info}
+            "ai_markers": markers or [], "repo_info": info, "history": history}
 
 
 def group_by_package(items: list[dict], cap: int) -> list[dict]:

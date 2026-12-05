@@ -69,6 +69,38 @@ def repo_info(repo: str | None, token: str | None) -> dict | None:
         return None
 
 
+def package_history(item: dict, token: str | None) -> dict | None:
+    """Earlier advisories for the same package that share a weakness class with
+    this one (one API call). {'same_cwe': n, 'ids': [...], 'cwe': 'CWE-22'}.
+    None if the lookup failed. A repeat means the mistake was fixed in one
+    place and may still be elsewhere, or that the project is already being
+    watched closely; either way it is worth a look."""
+    pkg = item["packages"][0] if item.get("packages") else {}
+    if not pkg.get("name") or not pkg.get("ecosystem") or not item.get("cwes"):
+        return None
+    try:
+        r = requests.get(f"{API}/advisories", headers=_headers(token), timeout=30, params={
+            "ecosystem": pkg["ecosystem"], "affects": pkg["name"],
+            "type": "reviewed", "per_page": 100})
+        if r.status_code != 200:
+            return None
+        others = [a for a in r.json() if a.get("ghsa_id") != item.get("ghsa_id")]
+    except (requests.RequestException, ValueError):
+        return None
+    mine = set(item["cwes"])
+    shared = [a for a in others if mine & {c.get("cwe_id") for c in a.get("cwes") or []}]
+    cwe = None
+    if shared:
+        counts = {}
+        for a in shared:
+            for c in a.get("cwes") or []:
+                if c.get("cwe_id") in mine:
+                    counts[c["cwe_id"]] = counts.get(c["cwe_id"], 0) + 1
+        cwe = max(counts, key=counts.get)
+    return {"same_cwe": len(shared), "cwe": cwe,
+            "ids": [a.get("cve_id") or a.get("ghsa_id") for a in shared][:5]}
+
+
 def repo_ai_markers(repo: str | None, token: str | None) -> list[str] | None:
     """AI-assistant config files at the repo's top level (one API call).
     None means the lookup failed; [] means it worked and found nothing."""

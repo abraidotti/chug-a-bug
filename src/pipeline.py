@@ -39,6 +39,7 @@ def run(cfg, days: int | None = None, enrich_on: bool = True) -> dict:
                 enrich.fix_stats(i, cfg.github_token),
                 enrich.repo_ai_markers(enrich.owner_repo(i), cfg.github_token),
                 enrich.repo_info(enrich.owner_repo(i), cfg.github_token),
+                enrich.package_history(i, cfg.github_token),
             )
             for i in kept
         ]
