@@ -65,6 +65,25 @@ def test_fix_shape_points_and_reasons():
     assert score.apply_enrichment(base, _cfg(), {"files": 1, "changes": 12}, None)["fix_shape"] is None
 
 
+def test_mislinked_fix_commit_skips_fix_derived_signals():
+    base = score.pre_score(_item(), _cfg())
+    # A small, local-shaped fix AND leftover hits -- but the commit is mislinked,
+    # so none of fix-size / fix-shape / leftover should count (the ots case).
+    fix = {"files": 2, "changes": 10, "src_files": 1, "added_src_files": 0,
+           "new_guard_file": False, "routes_to_guard": False, "adds_check": True,
+           "fix_commit_mismatch": True, "commit_other_ids": ["GHSA-92R4-RPW3-7CWM"]}
+    leftover = {"hits": 11, "where": ["a:1", "b:2"]}
+    out = score.apply_enrichment(base, _cfg(), fix, None, None, None, leftover)
+    assert out["score"] == base["score"]          # +15 +15 +30 all suppressed
+    assert out["fix_shape"] is None
+    assert any("mislinked" in r for r in out["reasons"])
+    assert not any(r.startswith("leftover check:") for r in out["reasons"])
+    # Sanity: the same fix WITHOUT the mismatch flag would have scored those points.
+    ok = {**fix, "fix_commit_mismatch": False, "commit_other_ids": []}
+    assert score.apply_enrichment(base, _cfg(), ok, None, None, None, leftover)["score"] \
+        == base["score"] + 15 + 15 + 30
+
+
 def test_group_by_package_caps_and_counts_overflow():
     items = [{"id": f"CVE-{n}", "packages": [{"name": "istio"}], "score": 100 - n} for n in range(5)]
     items.append({"id": "CVE-x", "packages": [{"name": "other"}], "score": 1})
