@@ -1,0 +1,146 @@
+# Semgrep taint rules for the `probe` command (src/probe.py).
+#
+# Source: an argument of an MCP tool handler (what a prompt-injected model can
+# choose). Sink: the URL argument of a server-side HTTP call. A finding means
+# tool input can reach a request URL with no recognised guard on the path in
+# between. It is a candidate for a human read, not a verified bug: fetching any
+# URL may be the tool's whole, intended purpose.
+#
+# Semgrep OSS taint tracking is intra-file. Flows that cross files (tool ->
+# helper module -> fetch) are missed.
+rules:
+  - id: mcp-tool-arg-to-http-python
+    mode: taint
+    languages: [python]
+    severity: WARNING
+    message: MCP tool argument reaches a server-side HTTP request URL
+    pattern-sources:
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  @$D.tool(...)
+                  def $F(...): ...
+              - pattern-inside: |
+                  @$D.tool(...)
+                  async def $F(...): ...
+              - pattern-inside: |
+                  @$D.tool
+                  def $F(...): ...
+              - pattern-inside: |
+                  @$D.tool
+                  async def $F(...): ...
+              - pattern-inside: |
+                  @$D.call_tool()
+                  async def $F(...): ...
+          - pattern: $P
+          - metavariable-pattern:
+              metavariable: $P
+              patterns:
+                - pattern-not: self
+          - focus-metavariable: $P
+          - pattern-inside: |
+              def $F(..., $P, ...): ...
+    pattern-sanitizers:
+      - patterns:
+          - pattern: $FN(...)
+          - metavariable-regex:
+              metavariable: $FN
+              regex: (?i).*(safe|valid|allow|guard|ssrf|is_private|check_url|check_host).*
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: requests.$M($U, ...)
+              - pattern: requests.request($METHOD, $U, ...)
+              - pattern: httpx.$M($U, ...)
+              - pattern: urllib.request.urlopen($U, ...)
+              - pattern: urlopen($U, ...)
+              - pattern: urllib.request.Request($U, ...)
+              - pattern: Request($U, ...)
+          - focus-metavariable: $U
+          # Host written out literally (only path/query vary): not SSRF.
+          - metavariable-regex:
+              metavariable: $U
+              regex: ^(?!f?[`'"]https?://[A-Za-z0-9.-]+(?::\d+)?(?:[/?#`'"]|$))
+      # Client objects. `$C.get(...)` alone would also match dict.get(), so the
+      # object must be named like an HTTP client or opened by a `with` block.
+      - patterns:
+          - pattern-either:
+              - pattern: $C.get($U, ...)
+              - pattern: $C.post($U, ...)
+              - pattern: $C.put($U, ...)
+              - pattern: $C.head($U, ...)
+              - pattern: $C.stream($METHOD, $U, ...)
+              - pattern: $C.request($METHOD, $U, ...)
+          - pattern-either:
+              - patterns:
+                  - pattern: $C.$VERB(...)
+                  - metavariable-regex:
+                      metavariable: $C
+                      regex: (?i)^(\w*client|\w*session|\w*http\w*|sess)$
+              - pattern-inside: |
+                  with $CTOR(...) as $C:
+                    ...
+              - pattern-inside: |
+                  async with $CTOR(...) as $C:
+                    ...
+          - focus-metavariable: $U
+          # Host written out literally (only path/query vary): not SSRF.
+          - metavariable-regex:
+              metavariable: $U
+              regex: ^(?!f?[`'"]https?://[A-Za-z0-9.-]+(?::\d+)?(?:[/?#`'"]|$))
+
+  - id: mcp-tool-arg-to-http-js
+    mode: taint
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: MCP tool argument reaches a server-side HTTP request URL
+    pattern-sources:
+      # High-level SDK: server.tool(name, ..., handler) / registerTool(name, ..., handler).
+      # The handler's parameter (often destructured, e.g. `({ url })`) is the source.
+      - patterns:
+          - pattern-either:
+              - pattern-inside: $S.tool(..., async ($A) => { ... })
+              - pattern-inside: $S.tool(..., ($A) => { ... })
+              - pattern-inside: $S.tool(..., async function ($A) { ... })
+              - pattern-inside: $S.registerTool(..., async ($A) => { ... })
+              - pattern-inside: $S.registerTool(..., ($A) => { ... })
+          - pattern: $A
+      # Destructured handler params, e.g. `async ({ url, headers }) => ...`.
+      # Binding the property (not matching names) avoids flagging the params
+      # of helper lambdas nested inside the handler.
+      - patterns:
+          - pattern-either:
+              - pattern-inside: $S.tool(..., async ({$X, ...}) => { ... })
+              - pattern-inside: $S.tool(..., ({$X, ...}) => { ... })
+              - pattern-inside: $S.registerTool(..., async ({$X, ...}) => { ... })
+              - pattern-inside: $S.registerTool(..., ({$X, ...}) => { ... })
+          - pattern: $X
+      # Low-level SDK: setRequestHandler(CallToolRequestSchema, async (request) => ...)
+      - patterns:
+          - pattern-inside: $S.setRequestHandler(CallToolRequestSchema, async ($R) => { ... })
+          - pattern: $R.params.arguments
+    pattern-sanitizers:
+      - patterns:
+          - pattern: $FN(...)
+          - metavariable-regex:
+              metavariable: $FN
+              regex: (?i).*(safe|valid|allow|guard|ssrf|isprivate|checkurl|checkhost).*
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: fetch($U, ...)
+              - pattern: axios($U, ...)
+              - pattern: axios.$M($U, ...)
+              - pattern: got($U, ...)
+              - pattern: got.$M($U, ...)
+              - pattern: http.get($U, ...)
+              - pattern: https.get($U, ...)
+              - pattern: http.request($U, ...)
+              - pattern: https.request($U, ...)
+              - pattern: undici.request($U, ...)
+              - pattern: request($U, ...)
+          - focus-metavariable: $U
+          # Host written out literally (only path/query vary): not SSRF.
+          - metavariable-regex:
+              metavariable: $U
+              regex: ^(?!f?[`'"]https?://[A-Za-z0-9.-]+(?::\d+)?(?:[/?#`'"]|$))

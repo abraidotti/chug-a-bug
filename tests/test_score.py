@@ -50,10 +50,13 @@ def test_fix_shape_points_and_reasons():
                "new_guard_file": False, "routes_to_guard": True, "adds_check": True}
     # small_fix still applies to both (1-2 files, <=40/<=100 changes handled by its own tiers);
     # isolate the fix-shape delta by comparing against the same fix minus shape facts.
-    def shape_only(fix):
+    def shape_only_for(item, fix):
         bare = {"files": fix["files"], "changes": fix["changes"]}
-        with_shape = score.apply_enrichment(base, _cfg(), fix, None)["score"]
-        return with_shape - score.apply_enrichment(base, _cfg(), bare, None)["score"]
+        with_shape = score.apply_enrichment(item, _cfg(), fix, None)["score"]
+        return with_shape - score.apply_enrichment(item, _cfg(), bare, None)["score"]
+
+    def shape_only(fix):
+        return shape_only_for(base, fix)
 
     assert shape_only(local) == 15
     assert shape_only(central) == -20
@@ -61,6 +64,16 @@ def test_fix_shape_points_and_reasons():
     assert out["fix_shape"] == "local_check"
     assert any("local in-place check" in r for r in out["reasons"])
     assert score.apply_enrichment(base, _cfg(), central, None)["fix_shape"] == "centralized"
+
+    # A DoS/resource-exhaustion CWE earns the reduced local_check bonus, because
+    # "adds a bound" fires `adds_check` trivially there.
+    dos_base = {**base, "cwes": ["CWE-400"]}
+    dos_out = score.apply_enrichment(dos_base, _cfg(), local, None)
+    assert shape_only_for(dos_base, local) == 5
+    assert dos_out["fix_shape"] == "local_check"
+    assert any("DoS-bound check" in r for r in dos_out["reasons"])
+    # Same fix on a non-DoS CWE still earns the full 15.
+    assert shape_only_for({**base, "cwes": ["CWE-918"]}, local) == 15
     # A pre-shape fix dict (no facts) adds nothing and leaves fix_shape None.
     assert score.apply_enrichment(base, _cfg(), {"files": 1, "changes": 12}, None)["fix_shape"] is None
 

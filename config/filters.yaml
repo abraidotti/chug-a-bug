@@ -89,10 +89,12 @@ advisories:
     # Weights are a first guess; let `outcomes` calibrate once GO/MAYBE
     # verdicts exist. Uncomment to tune.
     # fix_shape:
-    #   local_check_points: 15   # one existing file, no new file, adds an if/bound
-    #   centralized_points: -20  # guard file added, or added lines route through one
-    #   max_src_files_local: 2   # at most this many source files for a "local" fix
-    #   many_src_files: 4         # this many touched source files reads as a sweep
+    #   local_check_points: 15      # one existing file, no new file, adds an if/bound
+    #   local_check_points_dos: 5   # reduced bonus for DoS CWEs (adds-a-bound fires trivially)
+    #   centralized_points: -20     # guard file added, or added lines route through one
+    #   dos_cwes: [CWE-400, CWE-770, CWE-1333]   # resource-exhaustion classes
+    #   max_src_files_local: 2      # at most this many source files for a "local" fix
+    #   many_src_files: 4            # this many touched source files reads as a sweep
 
 # Weekly digest (`digest` command).
 digest:
