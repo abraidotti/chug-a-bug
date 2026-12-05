@@ -54,7 +54,7 @@ def load_config(require_key: bool = True, require_research_repo: bool = True) ->
     research_repo_path = os.environ.get("RESEARCH_REPO_PATH") or None
     if require_research_repo and not research_repo_path:
         raise RuntimeError(
-            "RESEARCH_REPO_PATH not set. Point it at your h1-research checkout in .env."
+            "RESEARCH_REPO_PATH not set. Point it at your research repo checkout in .env."
         )
 
     with open(ROOT / "config" / "filters.yaml", encoding="utf-8") as f:

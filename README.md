@@ -1,69 +1,176 @@
 # chug-a-bug
 
-Pulls publicly disclosed reports from HackerOne's Hacktivity feed, filters
-them down to bug patterns worth a second look, and stubs out a research
-folder for anything promising — run on demand, not on a schedule.
+A small toolkit for finding real, reportable security bugs in lower-profile
+open-source projects — and an honest log of what has and hasn't worked.
 
-Companion repo: a separate, private `h1-research` checkout is where the
-generated lead folders actually live (see `RESEARCH_REPO_PATH` below). This
-repo only ever contains the tool itself — no findings, no target-specific
-notes.
+It doesn't find bugs on its own. It narrows down **where to look** and
+**who will listen**, then hands a short list to a human (plus Claude) for a
+careful read. Every report is verified and submitted by hand, privately.
 
-## What it does
+Findings, notes and verdicts live in a separate private research repo. This
+repo only ever holds the tool: no findings, no target-specific notes.
 
-1. **`pull`** — fetches recent disclosed Hacktivity items, gates them by
-   weakness class + severity (see `config/filters.yaml`), scores survivors
-   with Claude Haiku (boosted if the target looks AI/MCP-related), and
-   writes a `lead.md` / `scope.md` / `notes.md` stub into your research repo
-   for anything that passes.
-2. **`backlog`** — scans your research repo's open leads and prints them
-   ranked by score, with a freshness indicator (🟢 fresh / 🟡 / 🔴 stale)
-   based on days since the original report was disclosed. Older = more
-   likely someone else has already noticed the same pattern.
+---
 
-Nothing runs automatically. You run `pull` and `backlog` whenever you
-actually have time to look.
+## The path so far
+
+Each phase started from a reasonable bet, ran into a wall, and taught us
+something the next phase is built on. Totals so far: **11 leads researched,
+11 NO-GO** — which is itself the most useful data we have.
+
+### 1. Rank fresh advisories for leftover variants (`advisories`, `digest`)
+
+**The bet:** when a project fixes a bug, the same mistake often survives
+elsewhere in its code. So pull fresh GitHub advisories, rank them, and hunt
+for the unfixed sibling.
+
+**What we built:** a ranked weekly digest with explainable scores: CWE
+weights, freshness, AI/MCP keywords, repo size, a **leftover check** (shallow
+clone, then look for the shape of the code the fix removed), **fix shape**
+(narrow in-place check vs. a new central guard), a **mislinked-commit guard**,
+and penalties for packages that are already crowded with reports.
+
+**What happened:** 8 advisory leads researched, 8 NO-GO.
+
+**The lesson — adverse selection.** A published advisory usually means the
+maintainer has already swept the bug class. When the fix routes everything
+through a new guard, *the fix is the sweep*. The scoring work taught the
+ranker what *not* to trust, but it can't produce a GO from a feed that is
+already picked over.
+
+### 2. Scan for a bug idiom directly (`probe`)
+
+**The bet:** skip advisories and look for bugs nobody has reported yet. Take
+one high-value idiom in MCP servers — a tool argument reaching a server-side
+HTTP request (SSRF) — and scan many small repos for it.
+
+**What we built:** read-only shallow clones plus **Semgrep taint tracking**
+(tool arguments as sources, HTTP request URLs as sinks), with a line-regex
+fallback. Fixture-tested: it catches planted flows and ignores guarded ones.
+
+**What happened:** ~120 MCP repos scanned, zero bugs worth reporting. The
+scanner works; the pool is wrong. In MCP servers, "fetch this URL" is often
+the tool's whole purpose, and pattern scanning is the most crowded lane
+there is — anything a generic rule finds, someone else's rule found first.
+
+### 3. Detour: bounties
+
+We checked whether this could pay. It mostly can't any more: in 2026, most
+open-source code bounties ended or paused under floods of AI-generated
+reports (the Internet Bug Bounty, curl, huntr's open-source program, Google's
+OSS VRP). The one public log we found of mass AI scanning spent about $2,000
+and earned $0. **The goal reset to credit, not cash:** private reports that
+end in a fixed bug and a credited CVE.
+
+### 4. Find maintainers who will answer (`homes`)
+
+**The bet:** for credit-only disclosure, the real risk is silence. A valid
+report sent to an inactive maintainer goes nowhere.
+
+**What we built:** an "is anyone home?" filter. For each repo it checks
+public signals only: advisories crediting outside reporters, whether private
+vulnerability reporting is on, distinct outside people whose issues or PRs
+were recently closed, and recent pushes. Repos come out as `home` / `maybe` /
+`away`, with crowded and large repos ranked lower. It can draw candidates
+from recent advisories or from the MCP topic search, and with
+`--max-advisories 0` it keeps only repos that have never had a report.
+
+**What happened:** 3 deep reviews of top-ranked repos, 3 NO-GO. Each
+maintainer had fixed whole bug classes, not just the reported input.
+
+**The lesson — the filter selects the hardest targets.** Responsiveness goes
+hand in hand with security care. The maintainers most likely to answer a
+report are the ones least likely to have left a bug to report. That tension
+is the open problem.
+
+---
+
+## Where it could go
+
+The most promising next idea, and a few alternatives:
+
+- **Review new code while it's new (most promising).** Even careful
+  maintainers are briefly exposed right after a feature lands, before anyone
+  has swept it. Watch chosen `home` repos for fresh releases and large new
+  modules, and review them in the first few days. This changes the unit of
+  search from *repo* to *recent change*, and fits the responsive-maintainer
+  filter instead of fighting it.
+- **Invert the pick.** Choose active but less polished repos from the
+  `maybe` list. The code is softer, but the odds of a reply are lower.
+- **Use advisories as recon, not leads.** Who is reporting what, where, and
+  how fast — a map of which corners are already being swept, instead of a
+  list of bugs to re-find.
+- **Feed outcomes back into scoring.** `outcomes` tallies which signals
+  predicted which verdicts. It needs a few GO/MAYBE results before the
+  weights can be tuned against anything.
+
+---
+
+## Commands
+
+```bash
+# Phase 1: advisory ranking
+python -m src.cli advisories                    # rank recent advisories (prints only)
+python -m src.cli digest --dry-run              # build the weekly digest, write nothing
+python -m src.cli digest --research-path PATH   # write lead stubs + snapshot
+python -m src.cli set-status --lead-path targets/<pkg>/<id> --status dropped
+python -m src.cli outcomes --research-path PATH # which signals predicted which verdicts
+
+# Phase 2: idiom scan (Semgrep if found on PATH or via SEMGREP_BIN; else regex)
+python -m src.cli probe -n 30
+python -m src.cli probe -n 30 --regex-only
+
+# Phase 4: is anyone home?
+python -m src.cli homes --ai                                   # repos behind recent AI/MCP advisories
+python -m src.cli homes --source topic --max-advisories 0      # never-reported MCP repos
+python -m src.cli homes --repo owner/name --repo owner/other   # specific repos
+
+# Research backlog
+python -m src.cli backlog
+```
+
+`digest`, `probe` and `homes` write a Markdown report plus JSON to `--out`
+(default `out/`). The others print to the terminal.
 
 ## Setup
 
 ```bash
 pip install -r requirements.txt
-cp .env.example .env
-# fill in ANTHROPIC_API_KEY (from console.anthropic.com — this is separate
-# from your Claude.ai/Claude Code subscription) and RESEARCH_REPO_PATH
+cp .env.example .env      # fill in GITHUB_TOKEN and RESEARCH_REPO_PATH
+pip install semgrep       # optional, for `probe` taint tracking
 ```
 
-## Usage
+`GITHUB_TOKEN` is needed for anything that does more than a handful of API
+calls (`digest` enrichment, `probe`, `homes`). A token with no scopes is
+enough: everything reads public data.
 
-```bash
-python -m src.cli pull              # fetch, gate, score, stub new leads
-python -m src.cli pull --size 100   # pull more items per run
+The research repo runs `digest` weekly via GitHub Actions and syncs lead
+status from issue labels, using the built-in `GITHUB_TOKEN`.
 
-python -m src.cli backlog                 # show open leads, ranked
-python -m src.cli backlog --include-stale # include stale/reported/dropped
-```
+## Ground rules
+
+These hold for the tool and for any research done with it:
+
+- **Read-only.** Clones are shallow and never executed, imported or
+  installed. API calls are public reads.
+- **Never probe live systems.** Reproduce only against a local copy in your
+  own sandbox.
+- **Never report on someone's behalf.** The tool never files, emails, posts
+  or opens issues. A human verifies and submits every report, privately.
+- **Don't overclaim.** A hit is a candidate. Nothing is "vulnerable" until it
+  has been reproduced. Each verdict's first line is GO / MAYBE / NO-GO.
 
 ## Config
 
-All filtering/scoring knobs live in `config/filters.yaml`:
+Scoring and filter knobs live in `config/filters.yaml`: ecosystems, CWE
+allowlist, look-back window, per-signal weights (all optional; defaults live
+in `src/score.py`), and digest sizes. Each lead lists the reasons behind its
+score, so you can see why it ranks where it does.
 
-- `weakness_allowlist` / `weakness_denylist` — which bug classes count as
-  "doable" (input validation, missing auth, IDOR, SSRF, etc. by default)
-- `severity_floor` — drop reports the original program rated below this
-- `ai_target_keywords` — matched against title/summary; hits get a ranking
-  boost (`scoring.ai_boost`) but nothing is excluded on this basis
-- `freshness` — day thresholds for the 🟢/🟡/🔴 backlog labels
+## Legacy: HackerOne `pull`
 
-## A note on the Hacktivity fetcher
-
-HackerOne has no official public API for Hacktivity. `src/hacktivity.py`
-hits the same GraphQL endpoint the web UI itself uses, which is
-undocumented and can change without notice. If `pull` starts failing, see
-the comment at the top of that file for how to recapture the current query
-via browser DevTools.
-
-## Status tracking
-
-Each `lead.md` has a `status` field (`new` / `investigating` / `reported` /
-`dropped` / `stale`) you update by hand as you work leads. `backlog` hides
-`reported`/`dropped` by default; `--include-stale` shows everything.
+The original version triaged HackerOne's Hacktivity feed with Claude
+(`python -m src.cli pull`, needs `ANTHROPIC_API_KEY`). It uses HackerOne's
+undocumented web GraphQL endpoint, which can change without notice. It is
+kept for reference, but the GitHub Advisory Database (an official, documented
+API) replaced it as the main source.

@@ -186,7 +186,8 @@ def cmd_probe(args):
 
 
 def cmd_backlog(args):
-    cfg = load_config()
+    # Reads lead.md files only; no Anthropic key needed.
+    cfg = load_config(require_key=False)
     print_backlog(cfg, include_stale=args.include_stale)
 
 
@@ -196,6 +197,11 @@ def _add_pipeline_args(p):
 
 
 def main():
+    # A Windows console (cp1252) can't encode emoji such as the backlog's 🟢;
+    # print a replacement character instead of crashing.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
     parser = argparse.ArgumentParser(prog="chug-a-bug")
     sub = parser.add_subparsers(dest="command", required=True)
 
