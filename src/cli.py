@@ -1,55 +1,39 @@
-"""chug-a-bug CLI: `pull` fetches+triages+stubs, `backlog` shows open leads."""
-import argparse
-import sys
+"""chug-a-bug CLI.
 
-from . import advisories, enrich, hacktivity, score, stub
+  advisories  rank this week's GitHub advisories (prints; writes nothing)
+  digest      same ranking, then write lead stubs + snapshot into the research
+              repo and produce the weekly digest and per-lead issue texts
+  set-status  set a lead's status (used when you label an issue)
+  pull        (older) HackerOne Hacktivity triage with the Anthropic API
+  backlog     show ranked open leads
+"""
+import argparse
+import json
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+from . import advisories, hacktivity, leads, pipeline, stub
 from .backlog import print_backlog
 from .config import load_config
 
 
-def cmd_advisories(args):
-    """Fetch and print recent advisories. Needs no Anthropic key or research repo."""
-    cfg = load_config(require_key=False, require_research_repo=False)
-    days = args.days or cfg.adv_lookback_days
+def _run_pipeline(cfg, args):
     try:
-        items = advisories.fetch_recent(
-            ecosystems=cfg.adv_ecosystems,
-            cwes=cfg.adv_cwe_allowlist,
-            days=days,
-            severities=cfg.adv_severities or None,
-            token=cfg.github_token,
-        )
+        return pipeline.run(cfg, days=args.days, enrich_on=not args.no_enrich)
     except advisories.AdvisoryError as e:
         print(f"Fetch failed: {e}", file=sys.stderr)
         sys.exit(1)
 
-    total = len(items)
 
-    # 1. Score from advisory data alone, then keep the top few per package so
-    #    one busy project can't flood the list.
-    scored = sorted((score.pre_score(i, cfg) for i in items),
-                    key=lambda i: i["score"], reverse=True)
-    cap = score.settings(cfg)["per_package_cap"]
-    kept = score.group_by_package(scored, cap)
-
-    # 2. Enrich only the survivors (extra API calls), and only with a token.
-    enriched_note = ""
-    if cfg.github_token and not args.no_enrich:
-        kept = [
-            score.apply_enrichment(
-                i, cfg,
-                enrich.fix_stats(i, cfg.github_token),
-                enrich.repo_ai_markers(enrich.owner_repo(i), cfg.github_token),
-                enrich.repo_info(enrich.owner_repo(i), cfg.github_token),
-            )
-            for i in kept
-        ]
-        kept.sort(key=lambda i: i["score"], reverse=True)
-    else:
-        enriched_note = " (not enriched: no GITHUB_TOKEN or --no-enrich)"
-
-    print(f"{total} advisories in the last {days} days matched; "
-          f"{len(kept)} shown after grouping{enriched_note}.")
+def cmd_advisories(args):
+    """Fetch and print ranked advisories. Needs no Anthropic key or research repo."""
+    cfg = load_config(require_key=False, require_research_repo=False)
+    result = _run_pipeline(cfg, args)
+    kept = result["kept"]
+    note = "" if result["enriched"] else " (not enriched: no GITHUB_TOKEN or --no-enrich)"
+    print(f"{result['total']} advisories in the last {result['days']} days matched; "
+          f"{len(kept)} shown after grouping{note}.")
     for rank, i in enumerate(kept[: args.top], 1):
         pkg = i["packages"][0] if i["packages"] else {}
         more = f"  (+{i['more_in_package']} more in this package)" if i.get("more_in_package") else ""
@@ -60,6 +44,56 @@ def cmd_advisories(args):
             f"     {i['title']}\n"
             f"     why: {'; '.join(i['reasons'])}"
         )
+
+
+def cmd_digest(args):
+    """Write new lead stubs and a snapshot into the research repo, and emit the
+    digest + per-lead issue texts into --out. With --dry-run, the research repo
+    is not touched."""
+    cfg = load_config(require_key=False, require_research_repo=False)
+    root = Path(args.research_path or cfg.research_repo_path or "")
+    if not str(root) or not root.exists():
+        print("Research repo not found: pass --research-path or set RESEARCH_REPO_PATH.",
+              file=sys.stderr)
+        sys.exit(1)
+
+    result = _run_pipeline(cfg, args)
+    date = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    dg = cfg.digest
+
+    new_leads = [i for i in result["kept"] if not leads.already_exists(root, i)][: dg["top_n"]]
+    issue_leads = new_leads[: dg["issue_leads"]]
+
+    rel_paths = {}
+    for i in new_leads:
+        rel_paths[i["id"]] = (leads.lead_dir(root, i).relative_to(root) if args.dry_run
+                              else leads.write_lead(root, i))
+    if not args.dry_run:
+        leads.write_snapshot(root, result["all"], date)
+
+    prev = leads.previous_snapshot(root, date)
+    stale = leads.stale_watch_leads(root, dg["stale_watch_days"])
+    digest_md = leads.build_digest(date, result, new_leads, prev, stale, len(issue_leads))
+    issues = [leads.build_issue(i, rel_paths[i["id"]], args.repo_url) for i in issue_leads]
+
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "digest.md").write_text(digest_md)
+    (out / "issues.json").write_text(json.dumps(issues, indent=1))
+    print(digest_md)
+    print(f"{'DRY RUN: ' if args.dry_run else ''}{len(new_leads)} new leads, "
+          f"{len(issues)} issues prepared, output in {out}/")
+
+
+def cmd_set_status(args):
+    cfg = load_config(require_key=False, require_research_repo=False)
+    root = Path(args.research_path or cfg.research_repo_path or "")
+    try:
+        old = leads.set_status(root, args.lead_path, args.status)
+    except (ValueError, FileNotFoundError) as e:
+        print(f"set-status failed: {e}", file=sys.stderr)
+        sys.exit(1)
+    print(f"{args.lead_path}: {old} -> {args.status}")
 
 
 def cmd_pull(args):
@@ -102,19 +136,37 @@ def cmd_backlog(args):
     print_backlog(cfg, include_stale=args.include_stale)
 
 
+def _add_pipeline_args(p):
+    p.add_argument("--days", type=int, default=None, help="Look-back window (default: config)")
+    p.add_argument("--no-enrich", action="store_true", help="Skip fix-size, repo-size and AI-marker lookups")
+
+
 def main():
     parser = argparse.ArgumentParser(prog="chug-a-bug")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    pull_p = sub.add_parser("pull", help="Fetch, triage, and stub new leads")
+    pull_p = sub.add_parser("pull", help="Fetch, triage, and stub new leads (HackerOne, needs API key)")
     pull_p.add_argument("--size", type=int, default=50, help="How many recent items to fetch")
     pull_p.set_defaults(func=cmd_pull)
 
-    adv_p = sub.add_parser("advisories", help="Fetch recent GitHub advisories matching the filters")
-    adv_p.add_argument("--days", type=int, default=None, help="Look-back window (default: config)")
+    adv_p = sub.add_parser("advisories", help="Rank recent GitHub advisories (prints only)")
+    _add_pipeline_args(adv_p)
     adv_p.add_argument("--top", type=int, default=25, help="How many ranked leads to print")
-    adv_p.add_argument("--no-enrich", action="store_true", help="Skip fix-size and AI-marker lookups")
     adv_p.set_defaults(func=cmd_advisories)
+
+    dg_p = sub.add_parser("digest", help="Write lead stubs + snapshot and build the weekly digest")
+    _add_pipeline_args(dg_p)
+    dg_p.add_argument("--research-path", default=None, help="Path to the research repo checkout")
+    dg_p.add_argument("--out", default="out", help="Directory for digest.md and issues.json")
+    dg_p.add_argument("--repo-url", default=None, help="Research repo URL, for links in issues")
+    dg_p.add_argument("--dry-run", action="store_true", help="Don't write into the research repo")
+    dg_p.set_defaults(func=cmd_digest)
+
+    st_p = sub.add_parser("set-status", help="Set a lead's status (new/watch/pursue/dropped/reported/stale)")
+    st_p.add_argument("--research-path", default=None)
+    st_p.add_argument("--lead-path", required=True, help="e.g. targets/pip__foo/CVE-2026-1")
+    st_p.add_argument("--status", required=True)
+    st_p.set_defaults(func=cmd_set_status)
 
     backlog_p = sub.add_parser("backlog", help="Show ranked open leads")
     backlog_p.add_argument("--include-stale", action="store_true")
