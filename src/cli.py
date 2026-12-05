@@ -66,7 +66,7 @@ def cmd_digest(args):
 
     rel_paths = {}
     for i in new_leads:
-        rel_paths[i["id"]] = (leads.lead_dir(root, i).relative_to(root) if args.dry_run
+        rel_paths[i["id"]] = (leads.rel_lead_path(root, i) if args.dry_run
                               else leads.write_lead(root, i))
     if not args.dry_run:
         leads.write_snapshot(root, result["all"], date)
@@ -78,8 +78,8 @@ def cmd_digest(args):
 
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    (out / "digest.md").write_text(digest_md)
-    (out / "issues.json").write_text(json.dumps(issues, indent=1))
+    (out / "digest.md").write_text(digest_md, encoding="utf-8")
+    (out / "issues.json").write_text(json.dumps(issues, indent=1), encoding="utf-8")
     print(digest_md)
     print(f"{'DRY RUN: ' if args.dry_run else ''}{len(new_leads)} new leads, "
           f"{len(issues)} issues prepared, output in {out}/")
@@ -114,7 +114,7 @@ def cmd_pull(args):
 
     new_items = [
         i for i in items
-        if not stub.already_exists(cfg, i.get("program_handle", "unknown-program"), i["id"])
+        if not stub.already_exists(cfg, i.get("program_handle") or "unknown-program", i["id"])
     ]
     print(f"{len(items)} fetched, {len(new_items)} not already stubbed.")
 

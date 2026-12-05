@@ -35,9 +35,9 @@ def test_write_lead_creates_folder_and_frontmatter(tmp_path):
 def test_write_lead_does_not_clobber_notes(tmp_path):
     item = _scored()
     rel = leads.write_lead(tmp_path, item)
-    (tmp_path / rel / "notes.md").write_text("my notes")
+    (tmp_path / rel / "notes.md").write_text("my notes", encoding="utf-8")
     leads.write_lead(tmp_path, item)
-    assert (tmp_path / rel / "notes.md").read_text() == "my notes"
+    assert (tmp_path / rel / "notes.md").read_text(encoding="utf-8") == "my notes"
 
 
 def test_set_status_updates_and_validates(tmp_path):
@@ -59,14 +59,14 @@ def test_stale_watch_leads(tmp_path):
     f = tmp_path / rel / "lead.md"
     post = frontmatter.load(f)
     post["status_changed_at"] = "2026-01-01T00:00:00Z"
-    f.write_text(frontmatter.dumps(post))
+    f.write_text(frontmatter.dumps(post), encoding="utf-8")
     stale = leads.stale_watch_leads(tmp_path, 14)
     assert len(stale) == 1 and stale[0]["days"] > 14
 
 
 def test_snapshot_roundtrip_and_previous(tmp_path):
     leads.write_snapshot(tmp_path, [_scored()], "2026-12-06")
-    snap = json.loads((tmp_path / "snapshots" / "2026-12-06.json").read_text())
+    snap = json.loads((tmp_path / "snapshots" / "2026-12-06.json").read_text(encoding="utf-8"))
     assert snap["count"] == 1 and snap["items"][0]["id"] == "CVE-2026-63209"
     assert leads.previous_snapshot(tmp_path, "2026-12-06") is None
     assert leads.previous_snapshot(tmp_path, "2026-12-13")["date"] == "2026-12-06"
@@ -90,8 +90,8 @@ def test_digest_end_to_end_dry_run_leaves_repo_untouched(tmp_path, monkeypatch):
     cli.cmd_digest(Namespace(research_path=str(root), out=str(out), repo_url=None,
                              dry_run=True, days=None, no_enrich=False))
     assert not (root / "targets").exists() and not (root / "snapshots").exists()
-    assert "CVE-2026-63209" in (out / "digest.md").read_text()
-    assert len(json.loads((out / "issues.json").read_text())) == 1
+    assert "CVE-2026-63209" in (out / "digest.md").read_text(encoding="utf-8")
+    assert len(json.loads((out / "issues.json").read_text(encoding="utf-8"))) == 1
 
     cli.cmd_digest(Namespace(research_path=str(root), out=str(out), repo_url=None,
                              dry_run=False, days=None, no_enrich=False))
@@ -99,4 +99,4 @@ def test_digest_end_to_end_dry_run_leaves_repo_untouched(tmp_path, monkeypatch):
     # Second real run: the lead already exists, so nothing new.
     cli.cmd_digest(Namespace(research_path=str(root), out=str(out), repo_url=None,
                              dry_run=False, days=None, no_enrich=False))
-    assert json.loads((out / "issues.json").read_text()) == []
+    assert json.loads((out / "issues.json").read_text(encoding="utf-8")) == []
