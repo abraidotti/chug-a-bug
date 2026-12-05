@@ -25,7 +25,7 @@ def signal_name(reason: str) -> str:
 
 def verdict_of(path: Path) -> str | None:
     try:
-        first = (path / "summary.md").read_text().strip().splitlines()[0].strip().upper()
+        first = (path / "summary.md").read_text(encoding="utf-8").strip().splitlines()[0].strip().upper()
     except (OSError, IndexError):
         return None
     for v in ("NO-GO", "MAYBE", "GO"):       # NO-GO first: it contains "GO"

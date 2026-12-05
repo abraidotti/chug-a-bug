@@ -135,7 +135,7 @@ def scan_tree(root: str, patterns: list[str], max_where: int = 3) -> dict:
                 if sk and sk in want:
                     count += 1
                     if len(where) < max_where:
-                        where.append(f"{os.path.relpath(path, root)}:{n}")
+                        where.append(f"{os.path.relpath(path, root).replace(os.sep, '/')}:{n}")
     return {"hits": count, "where": where}
 
 
