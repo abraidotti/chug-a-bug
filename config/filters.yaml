@@ -76,6 +76,12 @@ advisories:
     # fresh_points: 15
     # cwe_weights: {CWE-22: 70, CWE-190: 65}   # replaces the default table
 
+# Weekly digest (`digest` command).
+digest:
+  top_n: 10              # new leads stubbed into the research repo each run
+  issue_leads: 5         # of those, how many also get their own issue
+  stale_watch_days: 14   # nag about `watch` leads untouched this long
+
 # Freshness buckets used by `backlog`, in days since disclosure.
 freshness:
   fresh_under_days: 3
