@@ -1,4 +1,6 @@
 """Offline tests for the SSRF probe's line matching and repo scan."""
+import os
+
 from src import probe
 
 
@@ -63,3 +65,31 @@ def test_render_lists_hits_and_clean_repos():
     md = probe.render(results)
     assert "## a/b" in md and "`s.py:4` [tool url]" in md
     assert "## No hits" in md and "c/d" in md
+
+
+def test_parse_semgrep_dedupes_and_marks_taint():
+    data = {"results": [
+        {"path": "a/s.py", "start": {"line": 7}, "extra": {"lines": "  requests.get(url)  "}},
+        {"path": "a/s.py", "start": {"line": 7}, "extra": {"lines": "requests.get(url)"}},
+        {"path": "b.ts", "start": {"line": 3}, "extra": {"lines": "fetch(url)"}},
+    ]}
+    hits = probe.parse_semgrep(data, "/root")
+    assert [h["where"] for h in hits] == ["a/s.py:7", "b.ts:3"]
+    assert hits[0]["taint"] and hits[0]["rank"] == 6 and hits[0]["line"] == "requests.get(url)"
+
+
+def test_semgrep_rules_on_fixture(tmp_path):
+    """Planted flows are found; guarded / fixed-host / non-tool code is not.
+    Skipped when semgrep isn't installed (CI doesn't need it)."""
+    import shutil
+    import pytest
+    sg = probe.find_semgrep()
+    if not sg:
+        pytest.skip("semgrep not installed")
+    src = os.path.join(os.path.dirname(__file__), "fixtures", "mcp_ssrf")
+    for f in os.listdir(src):
+        shutil.copy(os.path.join(src, f), tmp_path / f)
+    hits = probe.semgrep_scan(str(tmp_path), sg)
+    got = sorted(h["where"] for h in hits)
+    assert got == ["server.py:13", "server.py:18", "server.py:19", "server.py:7",
+                   "server.ts:11", "server.ts:6"]

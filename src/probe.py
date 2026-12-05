@@ -14,8 +14,11 @@ tell whether the URL really comes from a tool argument, whether fetching any
 URL is the tool's whole (intended) purpose, or whether a guard elsewhere
 covers it. It only narrows ~30 repos to a short list of lines worth reading.
 """
+import json
 import os
 import re
+import shutil
+import subprocess
 import tempfile
 from datetime import datetime, timedelta, timezone
 
@@ -158,7 +161,49 @@ def repo_score(res: dict) -> int:
     return s // 2 if res["guard"] else s
 
 
-def run(token: str | None, n: int = 30, **search_kw) -> list[dict]:
+RULES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                     "rules", "mcp-ssrf.yaml")
+
+
+def find_semgrep() -> str | None:
+    """SEMGREP_BIN if set, else `semgrep` on PATH."""
+    return os.environ.get("SEMGREP_BIN") or shutil.which("semgrep")
+
+
+def parse_semgrep(data: dict, root: str) -> list[dict]:
+    """Semgrep JSON results -> hit dicts (taint findings are the strongest rank)."""
+    hits, seen = [], set()
+    for r in data.get("results", []):
+        rel = os.path.relpath(r["path"], root).replace(os.sep, "/") if os.path.isabs(r["path"]) \
+            else r["path"].replace(os.sep, "/")
+        where = f"{rel}:{r['start']['line']}"
+        if where in seen:
+            continue
+        seen.add(where)
+        line = " ".join((r.get("extra", {}).get("lines") or "").split())[:200]
+        hits.append({"where": where, "line": line, "tool_file": True, "url_param": True,
+                     "urlish": True, "taint": True, "rank": 6})
+    return hits
+
+
+def semgrep_scan(root: str, semgrep: str, timeout: int = 300) -> list[dict] | None:
+    """Run the taint rules over `root` (static analysis only; nothing executes).
+    None if semgrep failed, so the caller can fall back to the regex scan."""
+    excl = []
+    for d in sorted(_SKIP_DIRS | _SKIP_EXTRA):
+        excl += ["--exclude", d]
+    try:
+        r = subprocess.run([semgrep, "scan", "--config", RULES, "--json", "--quiet",
+                            "--metrics=off", "--disable-version-check", *excl, "."],
+                           cwd=root, capture_output=True, timeout=timeout)
+        return parse_semgrep(json.loads(r.stdout.decode("utf-8", "ignore")), root)
+    except (subprocess.SubprocessError, OSError, ValueError):
+        return None
+
+
+def run(token: str | None, n: int = 30, semgrep: str | None = None, **search_kw) -> list[dict]:
+    """Regex scan always (it also finds guard vocabulary); with `semgrep`, its
+    taint findings replace the regex hits as the ranked list."""
     results = []
     for meta in search_repos(token, n=n, **search_kw):
         with tempfile.TemporaryDirectory(prefix="chug-probe-") as tmp:
@@ -167,6 +212,12 @@ def run(token: str | None, n: int = 30, **search_kw) -> list[dict]:
                 results.append({**meta, "error": "clone failed", "hits": [], "guard": [], "score": 0})
                 continue
             res = scan_repo(dest)
+            if semgrep:
+                taint = semgrep_scan(dest, semgrep)
+                if taint is None:
+                    res["engine"] = "regex (semgrep failed)"
+                else:
+                    res["hits"], res["engine"] = taint, "semgrep"
         results.append({**meta, **res, "score": repo_score(res)})
     results.sort(key=lambda r: -r["score"])
     return results
@@ -176,9 +227,10 @@ def render(results: list[dict], max_hits: int = 4) -> str:
     date = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     with_hits = [r for r in results if r["hits"]]
     lines = [f"# SSRF probe — {date}", "",
-             f"{len(results)} MCP-server repos scanned; {len(with_hits)} have a "
-             "non-literal server-side HTTP call. Candidates only: nothing here is "
-             "verified. `tool` = in a file that defines MCP tools; `param` = a tool there takes a "
+             f"{len(results)} MCP-server repos scanned; {len(with_hits)} with candidate "
+             "lines. Candidates only: nothing here is "
+             "verified. `taint` = Semgrep traced a tool argument into the request URL; "
+             "`tool` = in a file that defines MCP tools; `param` = a tool there takes a "
              "URL-ish string; `url` = URL-ish "
              "name in the line; `guard` = SSRF-guard vocabulary somewhere in the repo.", ""]
     for r in results:
@@ -188,11 +240,13 @@ def render(results: list[dict], max_hits: int = 4) -> str:
         lines.append(f"## {r['repo']}  (score {r['score']}, {r["stars"]} stars, {r['language']})")
         if r.get("description"):
             lines.append(f"_{r['description']}_  ")
-        lines.append(f"{len(r['hits'])} hit(s); {guard}")
+        eng = f" via {r['engine']}" if r.get("engine") else ""
+        lines.append(f"{len(r['hits'])} hit(s){eng}; {guard}")
         lines.append("")
         for h in r["hits"][:max_hits]:
-            tags = " ".join(t for t, on in (("tool", h["tool_file"]), ("param", h.get("url_param")),
-                                            ("url", h["urlish"])) if on)
+            tags = "taint" if h.get("taint") else " ".join(
+                t for t, on in (("tool", h["tool_file"]), ("param", h.get("url_param")),
+                                ("url", h["urlish"])) if on)
             lines.append(f"- `{h['where']}` [{tags or '-'}]  `{h['line']}`")
         lines.append("")
     clean = [r["repo"] for r in results if not r["hits"]]

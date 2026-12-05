@@ -147,7 +147,11 @@ def cmd_probe(args):
     """Clone ~N small MCP servers read-only and list SSRF-shaped lines to read."""
     from . import probe
     cfg = load_config(require_key=False, require_research_repo=False)
-    results = probe.run(cfg.github_token, n=args.n, min_stars=args.min_stars,
+    semgrep = None if args.regex_only else probe.find_semgrep()
+    if not semgrep and not args.regex_only:
+        print("semgrep not found (pip install semgrep, or set SEMGREP_BIN); "
+              "falling back to the regex scan.", file=sys.stderr)
+    results = probe.run(cfg.github_token, n=args.n, semgrep=semgrep, min_stars=args.min_stars,
                         max_stars=args.max_stars, pushed_days=args.pushed_days)
     md = probe.render(results)
     out = Path(args.out)
@@ -204,6 +208,8 @@ def main():
     pr_p.add_argument("--min-stars", type=int, default=10)
     pr_p.add_argument("--max-stars", type=int, default=800)
     pr_p.add_argument("--pushed-days", type=int, default=60, help="Pushed within this many days")
+    pr_p.add_argument("--regex-only", action="store_true",
+                      help="Skip Semgrep taint tracking; use the line regex")
     pr_p.add_argument("--out", default="out")
     pr_p.set_defaults(func=cmd_probe)
 
