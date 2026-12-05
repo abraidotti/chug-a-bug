@@ -65,7 +65,13 @@ DEFAULTS = {
     # through a guard was itself the sweep (leftover unlikely, penalty).
     # Weights are a starting guess -- let `outcomes` calibrate them once some
     # GO/MAYBE verdicts exist to contrast against.
-    "fix_shape": {"local_check_points": 15, "centralized_points": -20,
+    # local_check_points_dos: a reduced bonus for resource-exhaustion CWEs. A
+    # DoS fix almost always "adds a bound", so `adds_check` fires trivially and
+    # local_check barely discriminates there -- so it earns far less than a
+    # local check on, say, an SSRF or path-traversal fix.
+    "fix_shape": {"local_check_points": 15, "local_check_points_dos": 5,
+                  "centralized_points": -20,
+                  "dos_cwes": ["CWE-400", "CWE-770", "CWE-1333"],
                   "max_src_files_local": 2, "many_src_files": 4},
     "per_package_cap": 2,
 }
@@ -201,9 +207,17 @@ def apply_enrichment(item: dict, cfg, fix: dict | None, markers: list[str] | Non
 
     shape = None if mislinked else classify_fix_shape(fix, s)
     if shape == "local_check":
-        pts = s["fix_shape"]["local_check_points"]
+        # A DoS/resource-exhaustion fix nearly always adds a bound, so a local
+        # check fires trivially and is worth less. Distinct wording keeps the
+        # two cases as separate signals in the `outcomes` tally.
+        dos = bool(set(item.get("cwes") or []) & set(s["fix_shape"]["dos_cwes"]))
+        if dos:
+            pts = s["fix_shape"]["local_check_points_dos"]
+            reasons.append(f"local in-place DoS-bound check, no new guard file +{pts}")
+        else:
+            pts = s["fix_shape"]["local_check_points"]
+            reasons.append(f"local in-place check, no new guard file +{pts}")
         score += pts
-        reasons.append(f"local in-place check, no new guard file +{pts}")
     elif shape == "centralized":
         pts = s["fix_shape"]["centralized_points"]
         score += pts
