@@ -42,6 +42,29 @@ def test_enrichment_adds_fix_size_and_markers():
     assert score.apply_enrichment(base, _cfg(), None, None)["score"] == base["score"]
 
 
+def test_fix_shape_points_and_reasons():
+    base = score.pre_score(_item(), _cfg())
+    local = {"files": 1, "changes": 12, "src_files": 1, "added_src_files": 0,
+             "new_guard_file": False, "routes_to_guard": False, "adds_check": True}
+    central = {"files": 3, "changes": 80, "src_files": 2, "added_src_files": 0,
+               "new_guard_file": False, "routes_to_guard": True, "adds_check": True}
+    # small_fix still applies to both (1-2 files, <=40/<=100 changes handled by its own tiers);
+    # isolate the fix-shape delta by comparing against the same fix minus shape facts.
+    def shape_only(fix):
+        bare = {"files": fix["files"], "changes": fix["changes"]}
+        with_shape = score.apply_enrichment(base, _cfg(), fix, None)["score"]
+        return with_shape - score.apply_enrichment(base, _cfg(), bare, None)["score"]
+
+    assert shape_only(local) == 15
+    assert shape_only(central) == -20
+    out = score.apply_enrichment(base, _cfg(), local, None)
+    assert out["fix_shape"] == "local_check"
+    assert any("local in-place check" in r for r in out["reasons"])
+    assert score.apply_enrichment(base, _cfg(), central, None)["fix_shape"] == "centralized"
+    # A pre-shape fix dict (no facts) adds nothing and leaves fix_shape None.
+    assert score.apply_enrichment(base, _cfg(), {"files": 1, "changes": 12}, None)["fix_shape"] is None
+
+
 def test_group_by_package_caps_and_counts_overflow():
     items = [{"id": f"CVE-{n}", "packages": [{"name": "istio"}], "score": 100 - n} for n in range(5)]
     items.append({"id": "CVE-x", "packages": [{"name": "other"}], "score": 1})

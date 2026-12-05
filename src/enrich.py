@@ -22,6 +22,60 @@ _STRONG_MARKERS = {
     "GEMINI.md", ".windsurfrules", ".aider.conf.yml", ".clinerules",
 }
 
+# Fix-shape detection. The point is to tell a NARROW, in-place fix (a check
+# added to one existing function -- the maintainer plausibly did not look
+# around, so a leftover may survive elsewhere) from a CENTRALIZING fix (a
+# guard helper that many call sites are now routed through -- the fix was the
+# sweep, so a leftover is unlikely). Computed from the fix commit's files[],
+# which fix_stats already fetches, so there is no extra API call.
+#
+# Files that are not product source: tests, docs, changelogs, lockfiles, CI.
+_SKIP_FILE = re.compile(
+    r"(^|/)(tests?|spec|__tests__|__mocks__|e2e|fixtures?|docs?|examples?)/|"
+    r"\.(test|spec)\.|[._-]test\.|_spec\.|(^|/)CHANGELOG|\.md$|"
+    r"\.lock$|lock\.json$|(^|/)\.github/|"
+    r"(^|/)(package(-lock)?\.json|tsconfig[^/]*\.json|yarn\.lock|"
+    r"pnpm-lock\.yaml|poetry\.lock|Cargo\.lock|go\.(sum|mod))$", re.I)
+# A newly ADDED source file whose name reads like a security guard/validator.
+_GUARD_NAME = re.compile(
+    r"(safe|guard|sanitiz|validat|secur|ssrf|escap|allowlist|denylist)", re.I)
+# An ADDED line that routes through a guard: an import of or a call into one.
+# This catches a fix that reroutes into a guard that already existed (so no new
+# file is added), which a filename check alone would miss.
+_GUARD_CALL = re.compile(
+    r"\b(safe_?fetch|url_?guard|safe_?url|is_?safe_?url|validate_url|sanitiz\w*|"
+    r"allowlist|deny_?list|ssrf\w*)\b|\bguard\b", re.I)
+# An ADDED line that looks like an in-place check/bound (the local-fix tell).
+_CHECK = re.compile(
+    r"\b(if|elif|unless|raise|throw|return|abort|reject|assert|continue|clamp|"
+    r"isinstance|startswith|endswith)\b|[<>]=?|\blen\(|SIZE_MAX|\b40[13]\b")
+
+
+def _added_lines(files: list) -> list[str]:
+    """Body of every '+' line across a commit's diffs (patch may be absent for
+    very large files, in which case that file contributes nothing)."""
+    out = []
+    for f in files:
+        for ln in (f.get("patch") or "").splitlines():
+            if ln.startswith("+") and not ln.startswith("+++"):
+                out.append(ln[1:])
+    return out
+
+
+def shape_facts(files: list) -> dict:
+    """Facts about a fix commit's diff shape. Policy (thresholds, points) lives
+    in score.py; this only reports what the diff contains."""
+    src = [f for f in files if f.get("filename") and not _SKIP_FILE.search(f["filename"])]
+    added_src = [f for f in src if f.get("status") == "added"]
+    added = _added_lines(src)
+    return {
+        "src_files": len(src),
+        "added_src_files": len(added_src),
+        "new_guard_file": any(_GUARD_NAME.search(f["filename"].rsplit("/", 1)[-1]) for f in added_src),
+        "routes_to_guard": any(_GUARD_CALL.search(ln) for ln in added),
+        "adds_check": any(_CHECK.search(ln) for ln in added),
+    }
+
 
 def owner_repo(item: dict) -> str | None:
     """'owner/repo' from the first fix commit, else the source code location."""
@@ -47,8 +101,10 @@ def fix_stats(item: dict, token: str | None, max_commits: int = 4) -> dict | Non
             if r.status_code != 200:
                 continue
             data = r.json()
-            stats = {"files": len(data.get("files", [])),
-                     "changes": (data.get("stats") or {}).get("total", 0)}
+            files = data.get("files", [])
+            stats = {"files": len(files),
+                     "changes": (data.get("stats") or {}).get("total", 0),
+                     **shape_facts(files)}
         except (requests.RequestException, ValueError):
             continue
         if best is None or stats["changes"] < best["changes"]:

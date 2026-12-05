@@ -83,6 +83,17 @@ advisories:
     # fresh_points: 15
     # cwe_weights: {CWE-22: 70, CWE-190: 65}   # replaces the default table
 
+    # Fix shape (src/enrich.py shape_facts): what KIND of fix it was, apart
+    # from its size. A narrow in-place check -> leftover plausible (bonus);
+    # a guard added or rerouted through -> the fix was the sweep (penalty).
+    # Weights are a first guess; let `outcomes` calibrate once GO/MAYBE
+    # verdicts exist. Uncomment to tune.
+    # fix_shape:
+    #   local_check_points: 15   # one existing file, no new file, adds an if/bound
+    #   centralized_points: -20  # guard file added, or added lines route through one
+    #   max_src_files_local: 2   # at most this many source files for a "local" fix
+    #   many_src_files: 4         # this many touched source files reads as a sweep
+
 # Weekly digest (`digest` command).
 digest:
   top_n: 10              # new leads stubbed into the research repo each run
