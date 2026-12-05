@@ -6,6 +6,23 @@ repo) commands so they always agree.
 from . import advisories, enrich, leftover, score
 
 
+def _enrich_one(item: dict, cfg) -> dict:
+    """Enrich one lead. The fix commit is fetched first: if it is mislinked
+    (for a different advisory), the leftover scan would clone and grep against
+    an unrelated diff, so skip it -- saving a clone and the noise."""
+    repo = enrich.owner_repo(item)
+    fix = enrich.fix_stats(item, cfg.github_token)
+    mislinked = bool(fix and fix.get("fix_commit_mismatch"))
+    lo = None if mislinked else leftover.leftover_check(item, cfg.github_token, repo)
+    return score.apply_enrichment(
+        item, cfg, fix,
+        enrich.repo_ai_markers(repo, cfg.github_token),
+        enrich.repo_info(repo, cfg.github_token),
+        enrich.package_history(item, cfg.github_token),
+        lo,
+    )
+
+
 def run(cfg, days: int | None = None, enrich_on: bool = True) -> dict:
     """Run the pipeline. Raises advisories.AdvisoryError if the fetch fails.
 
@@ -33,17 +50,7 @@ def run(cfg, days: int | None = None, enrich_on: bool = True) -> dict:
 
     enriched = bool(cfg.github_token) and enrich_on
     if enriched:
-        kept = [
-            score.apply_enrichment(
-                i, cfg,
-                enrich.fix_stats(i, cfg.github_token),
-                enrich.repo_ai_markers(enrich.owner_repo(i), cfg.github_token),
-                enrich.repo_info(enrich.owner_repo(i), cfg.github_token),
-                enrich.package_history(i, cfg.github_token),
-                leftover.leftover_check(i, cfg.github_token, enrich.owner_repo(i)),
-            )
-            for i in kept
-        ]
+        kept = [_enrich_one(i, cfg) for i in kept]
         kept.sort(key=lambda i: i["score"], reverse=True)
 
     return {"days": days, "total": len(items), "all": all_scored,

@@ -129,6 +129,36 @@ def test_fix_stats_includes_shape_and_picks_smallest(monkeypatch):
     assert fix["adds_check"] is True
 
 
+def test_commit_mismatch_detection():
+    own = {"GHSA-6PPQ-9X26-5R92"}
+    # cites a DIFFERENT advisory -> mismatch (the real ots case)
+    mism, others = enrich._commit_mismatch("fix(sec): race ...\n\nresolves GHSA-92r4-rpw3-7cwm", own)
+    assert mism is True and others == ["GHSA-92R4-RPW3-7CWM"]
+    # cites THIS advisory -> not a mismatch
+    assert enrich._commit_mismatch("fix ... resolves GHSA-6ppq-9x26-5r92", own) == (False, [])
+    # cites no advisory id (the common case) -> not a mismatch
+    assert enrich._commit_mismatch("fix: clamp expire to the configured max", own) == (False, [])
+    # no own ids to compare against -> cannot judge
+    assert enrich._commit_mismatch("resolves GHSA-92r4-rpw3-7cwm", set()) == (False, [])
+
+
+def test_fix_stats_flags_mislinked_commit(monkeypatch):
+    class R:
+        status_code = 200
+        def __init__(self, msg): self._msg = msg
+        def json(self):
+            return {"stats": {"total": 10}, "commit": {"message": self._msg},
+                    "files": [_f("pkg/storage/redis/redis.go", patch="+ pipeline exec")]}
+
+    monkeypatch.setattr(enrich.requests, "get",
+                        lambda url, **kw: R("fix(sec): race\n\nresolves GHSA-92r4-rpw3-7cwm"))
+    item = {"ghsa_id": "GHSA-6ppq-9x26-5r92", "cve_id": None,
+            "fix_commits": ["https://github.com/Luzifer/ots/commit/035019e4438199"]}
+    fix = enrich.fix_stats(item, token="t")
+    assert fix["fix_commit_mismatch"] is True
+    assert fix["commit_other_ids"] == ["GHSA-92R4-RPW3-7CWM"]
+
+
 def _cfg():
     from src.config import Config
     return Config(anthropic_api_key=None, research_repo_path=None, ai_target_keywords=["MCP"])

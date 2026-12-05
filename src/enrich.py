@@ -87,10 +87,37 @@ def owner_repo(item: dict) -> str | None:
     return m.group(1) if m else None
 
 
+# A GHSA or CVE id, used to tell whether a fix commit is for THIS advisory.
+_ADV_ID = re.compile(
+    r"\b(GHSA-[0-9a-z]{4}-[0-9a-z]{4}-[0-9a-z]{4}|CVE-\d{4}-\d{3,})\b", re.I)
+
+
+def _own_ids(item: dict) -> set[str]:
+    return {v.upper() for v in (item.get("ghsa_id"), item.get("cve_id")) if v}
+
+
+def _commit_mismatch(message: str | None, own: set[str]) -> tuple[bool, list[str]]:
+    """Whether a fix commit's message points at a DIFFERENT advisory than the
+    one being scored. Returns (mismatch, other_ids). A commit that names no
+    advisory id, or names this one, is not a mismatch -- most fix commits name
+    none, and we only flag a positive contradiction, so a leftover/fix-shape
+    scan is skipped only when the linked commit is demonstrably for something
+    else (the GitHub Advisory DB sometimes links the wrong commit)."""
+    if not own:
+        return False, []
+    refs = {m.group(0).upper() for m in _ADV_ID.finditer(message or "")}
+    if not refs or (own & refs):
+        return False, []
+    return True, sorted(refs)
+
+
 def fix_stats(item: dict, token: str | None, max_commits: int = 4) -> dict | None:
-    """Size of the smallest fix commit (backports repeat the same change):
-    {'files': n, 'changes': additions+deletions}."""
+    """Shape and size of the smallest fix commit (backports repeat the same
+    change): {'files', 'changes', shape facts, 'fix_commit_mismatch',
+    'commit_other_ids'}. The mismatch flag warns that the linked commit is for
+    a different advisory, so the fix-derived signals should not be trusted."""
     best = None
+    own = _own_ids(item)
     for url in item.get("fix_commits", [])[:max_commits]:
         m = _COMMIT.match(url)
         if not m:
@@ -102,8 +129,10 @@ def fix_stats(item: dict, token: str | None, max_commits: int = 4) -> dict | Non
                 continue
             data = r.json()
             files = data.get("files", [])
+            mism, others = _commit_mismatch((data.get("commit") or {}).get("message"), own)
             stats = {"files": len(files),
                      "changes": (data.get("stats") or {}).get("total", 0),
+                     "fix_commit_mismatch": mism, "commit_other_ids": others,
                      **shape_facts(files)}
         except (requests.RequestException, ValueError):
             continue

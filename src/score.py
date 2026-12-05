@@ -182,7 +182,16 @@ def apply_enrichment(item: dict, cfg, fix: dict | None, markers: list[str] | Non
                 score += s["huge_repo"]["points"]
                 reasons.append(f"very large repo ({stars} stars) {s['huge_repo']['points']:+d}")
 
-    if fix:
+    # When the linked fix commit is for a DIFFERENT advisory, every fix-derived
+    # signal (fix size, fix shape, leftover scan) was computed from an unrelated
+    # diff, so skip all three rather than score off noise.
+    mislinked = bool(fix and fix.get("fix_commit_mismatch"))
+    if mislinked:
+        others = ", ".join(fix.get("commit_other_ids") or []) or "another advisory"
+        reasons.append(f"fix commit may be mislinked (cites {others}); "
+                       f"fix-size/shape/leftover signals skipped")
+
+    if fix and not mislinked:
         for tier, label in (("small_fix", "small fix"), ("medium_fix", "modest fix")):
             t = s[tier]
             if fix["files"] <= t["max_files"] and fix["changes"] <= t["max_changes"]:
@@ -190,7 +199,7 @@ def apply_enrichment(item: dict, cfg, fix: dict | None, markers: list[str] | Non
                 reasons.append(f"{label} ({fix['files']} files, {fix['changes']} lines) +{t['points']}")
                 break
 
-    shape = classify_fix_shape(fix, s)
+    shape = None if mislinked else classify_fix_shape(fix, s)
     if shape == "local_check":
         pts = s["fix_shape"]["local_check_points"]
         score += pts
@@ -218,7 +227,7 @@ def apply_enrichment(item: dict, cfg, fix: dict | None, markers: list[str] | Non
             reasons.append(f"already swept by {history['swept_by']} "
                            f"({history['swept_count']} others) {s['swept_by_points']:+d}")
 
-    if leftover:
+    if leftover and not mislinked:
         n = leftover["hits"]
         if n >= 3:
             pts, label = s["leftover_many_points"], f"{n} lines at HEAD match what the fix removed"
