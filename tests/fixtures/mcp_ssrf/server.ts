@@ -21,3 +21,8 @@ server.tool("fixed", { q: z.string() }, async ({ q }) => {
   const res = await fetch(`https://api.example.com/?q=${q}`);   // no hit? (path/query only)
   return { content: [] };
 });
+
+server.tool("nested", { name: z.string() }, async ({ name }) => {
+  const doFetch = (url: string, init: RequestInit) => fetch(url, init);   // no hit (helper's own param)
+  return doFetch("https://fixed.example/x", {});
+});

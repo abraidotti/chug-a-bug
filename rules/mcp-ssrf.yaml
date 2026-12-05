@@ -52,17 +52,42 @@ rules:
               - pattern: requests.$M($U, ...)
               - pattern: requests.request($METHOD, $U, ...)
               - pattern: httpx.$M($U, ...)
+              - pattern: urllib.request.urlopen($U, ...)
+              - pattern: urlopen($U, ...)
+              - pattern: urllib.request.Request($U, ...)
+              - pattern: Request($U, ...)
+          - focus-metavariable: $U
+          # Host written out literally (only path/query vary): not SSRF.
+          - metavariable-regex:
+              metavariable: $U
+              regex: ^(?!f?[`'"]https?://[A-Za-z0-9.-]+(?::\d+)?(?:[/?#`'"]|$))
+      # Client objects. `$C.get(...)` alone would also match dict.get(), so the
+      # object must be named like an HTTP client or opened by a `with` block.
+      - patterns:
+          - pattern-either:
               - pattern: $C.get($U, ...)
               - pattern: $C.post($U, ...)
               - pattern: $C.put($U, ...)
               - pattern: $C.head($U, ...)
               - pattern: $C.stream($METHOD, $U, ...)
               - pattern: $C.request($METHOD, $U, ...)
-              - pattern: urllib.request.urlopen($U, ...)
-              - pattern: urlopen($U, ...)
-              - pattern: urllib.request.Request($U, ...)
-              - pattern: Request($U, ...)
+          - pattern-either:
+              - patterns:
+                  - pattern: $C.$VERB(...)
+                  - metavariable-regex:
+                      metavariable: $C
+                      regex: (?i)^(\w*client|\w*session|\w*http\w*|sess)$
+              - pattern-inside: |
+                  with $CTOR(...) as $C:
+                    ...
+              - pattern-inside: |
+                  async with $CTOR(...) as $C:
+                    ...
           - focus-metavariable: $U
+          # Host written out literally (only path/query vary): not SSRF.
+          - metavariable-regex:
+              metavariable: $U
+              regex: ^(?!f?[`'"]https?://[A-Za-z0-9.-]+(?::\d+)?(?:[/?#`'"]|$))
 
   - id: mcp-tool-arg-to-http-js
     mode: taint
@@ -80,16 +105,16 @@ rules:
               - pattern-inside: $S.registerTool(..., async ($A) => { ... })
               - pattern-inside: $S.registerTool(..., ($A) => { ... })
           - pattern: $A
-      # Destructured params aren't bound as one expression; treat URL-ish
-      # identifiers used inside a tool handler as tool input too.
+      # Destructured handler params, e.g. `async ({ url, headers }) => ...`.
+      # Binding the property (not matching names) avoids flagging the params
+      # of helper lambdas nested inside the handler.
       - patterns:
           - pattern-either:
-              - pattern-inside: $S.tool(..., async ($...A) => { ... })
-              - pattern-inside: $S.registerTool(..., async ($...A) => { ... })
+              - pattern-inside: $S.tool(..., async ({$X, ...}) => { ... })
+              - pattern-inside: $S.tool(..., ({$X, ...}) => { ... })
+              - pattern-inside: $S.registerTool(..., async ({$X, ...}) => { ... })
+              - pattern-inside: $S.registerTool(..., ({$X, ...}) => { ... })
           - pattern: $X
-          - metavariable-regex:
-              metavariable: $X
-              regex: (?i)^\w*(url|uri|link|href|endpoint|target)\w*$
       # Low-level SDK: setRequestHandler(CallToolRequestSchema, async (request) => ...)
       - patterns:
           - pattern-inside: $S.setRequestHandler(CallToolRequestSchema, async ($R) => { ... })
@@ -115,3 +140,7 @@ rules:
               - pattern: undici.request($U, ...)
               - pattern: request($U, ...)
           - focus-metavariable: $U
+          # Host written out literally (only path/query vary): not SSRF.
+          - metavariable-regex:
+              metavariable: $U
+              regex: ^(?!f?[`'"]https?://[A-Za-z0-9.-]+(?::\d+)?(?:[/?#`'"]|$))

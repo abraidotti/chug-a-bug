@@ -170,6 +170,17 @@ def find_semgrep() -> str | None:
     return os.environ.get("SEMGREP_BIN") or shutil.which("semgrep")
 
 
+def _line_at(path: str, n: int) -> str:
+    try:
+        with open(path, encoding="utf-8", errors="ignore") as fh:
+            for i, ln in enumerate(fh, 1):
+                if i == n:
+                    return ln
+    except OSError:
+        pass
+    return ""
+
+
 def parse_semgrep(data: dict, root: str) -> list[dict]:
     """Semgrep JSON results -> hit dicts (taint findings are the strongest rank)."""
     hits, seen = [], set()
@@ -180,7 +191,10 @@ def parse_semgrep(data: dict, root: str) -> list[dict]:
         if where in seen:
             continue
         seen.add(where)
-        line = " ".join((r.get("extra", {}).get("lines") or "").split())[:200]
+        line = r.get("extra", {}).get("lines") or ""
+        if line.strip() in ("", "requires login"):   # Semgrep OSS redacts it when logged out
+            line = _line_at(os.path.join(root, rel), r["start"]["line"])
+        line = " ".join(line.split())[:200]
         hits.append({"where": where, "line": line, "tool_file": True, "url_param": True,
                      "urlish": True, "taint": True, "rank": 6})
     return hits
@@ -196,7 +210,12 @@ def semgrep_scan(root: str, semgrep: str, timeout: int = 300) -> list[dict] | No
         r = subprocess.run([semgrep, "scan", "--config", RULES, "--json", "--quiet",
                             "--metrics=off", "--disable-version-check", *excl, "."],
                            cwd=root, capture_output=True, timeout=timeout)
-        return parse_semgrep(json.loads(r.stdout.decode("utf-8", "ignore")), root)
+        data = json.loads(r.stdout.decode("utf-8", "ignore"))
+        # A broken rule file yields zero results plus a config error; that is a
+        # failure, not a clean repo.
+        if any("invalid configuration" in (e.get("message") or "") for e in data.get("errors", [])):
+            return None
+        return parse_semgrep(data, root)
     except (subprocess.SubprocessError, OSError, ValueError):
         return None
 

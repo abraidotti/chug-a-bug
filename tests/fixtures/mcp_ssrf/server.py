@@ -29,3 +29,12 @@ def fixed(q: str):
 
 def not_tool(url):
     return requests.get(url)                             # no hit (not a tool)
+
+@mcp.tool()
+def lookup(kind: str, opts: dict):
+    table = {"a": 1}
+    return table.get(kind), opts.get("cmd")              # no hit (dict.get)
+
+@mcp.tool()
+def item(item_id: str):
+    return requests.get(f"https://api.example.com/items/{item_id}").json()   # no hit (fixed host)
