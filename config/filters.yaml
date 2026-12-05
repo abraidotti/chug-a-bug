@@ -41,6 +41,41 @@ ai_target_keywords:
 scoring:
   ai_boost: 50   # added to the classifier's base 0-100 score on keyword match
 
+# GitHub Advisory Database source (src/advisories.py). This is the primary
+# source: an official API, with CWE-tagged advisories and fix-commit links.
+# XSS (CWE-79) and information disclosure are deliberately left out for now.
+advisories:
+  ecosystems: [go, pip, npm]     # GitHub's names: go, pip, npm
+  lookback_days: 7
+  severity_floor: low            # low-severity bugs are often the easier ones
+  cwe_allowlist:
+    - CWE-20     # improper input validation
+    - CWE-22     # path traversal
+    - CWE-78     # OS command injection
+    - CWE-89     # SQL injection
+    - CWE-190    # integer overflow / wraparound
+    - CWE-285    # improper authorization
+    - CWE-287    # improper authentication
+    - CWE-306    # missing authentication for critical function
+    - CWE-400    # uncontrolled resource consumption
+    - CWE-502    # unsafe deserialization
+    - CWE-639    # authorization bypass via user-controlled key (IDOR)
+    - CWE-770    # allocation without limits
+    - CWE-862    # missing authorization
+    - CWE-863    # incorrect authorization
+    - CWE-918    # server-side request forgery
+
+  # Heuristic scoring (src/score.py). Every value here is optional; the
+  # defaults live in score.py. Each lead lists its own "reasons" so you can
+  # see why it ranks where it does. Uncomment to tune.
+  scoring:
+    per_package_cap: 2        # show at most this many leads per package
+    ai_keyword_points: 20     # AI/MCP keyword in title/summary/package name
+    ai_marker_points: 15      # repo has CLAUDE.md / AGENTS.md / .cursorrules ...
+    # fresh_days: 3
+    # fresh_points: 15
+    # cwe_weights: {CWE-22: 70, CWE-190: 65}   # replaces the default table
+
 # Freshness buckets used by `backlog`, in days since disclosure.
 freshness:
   fresh_under_days: 3
