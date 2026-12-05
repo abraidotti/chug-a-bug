@@ -6,6 +6,7 @@
   set-status  set a lead's status (used when you label an issue)
   pull        (older) HackerOne Hacktivity triage with the Anthropic API
   backlog     show ranked open leads
+  probe       scan small MCP-server repos for the SSRF idiom (primary discovery)
 """
 import argparse
 import json
@@ -142,6 +143,25 @@ def cmd_pull(args):
         print(f"  + score={item['score']:<4} {item['title']}{tag}\n    -> {path}")
 
 
+def cmd_probe(args):
+    """Clone ~N small MCP servers read-only and list SSRF-shaped lines to read."""
+    from . import probe
+    cfg = load_config(require_key=False, require_research_repo=False)
+    semgrep = None if args.regex_only else probe.find_semgrep()
+    if not semgrep and not args.regex_only:
+        print("semgrep not found (pip install semgrep, or set SEMGREP_BIN); "
+              "falling back to the regex scan.", file=sys.stderr)
+    results = probe.run(cfg.github_token, n=args.n, semgrep=semgrep, min_stars=args.min_stars,
+                        max_stars=args.max_stars, pushed_days=args.pushed_days)
+    md = probe.render(results)
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "probe.md").write_text(md, encoding="utf-8")
+    (out / "probe.json").write_text(json.dumps(results, indent=1), encoding="utf-8")
+    hit = sum(1 for r in results if r["hits"])
+    print(f"{len(results)} repos scanned, {hit} with candidate lines. Report: {out / 'probe.md'}")
+
+
 def cmd_backlog(args):
     cfg = load_config()
     print_backlog(cfg, include_stale=args.include_stale)
@@ -182,6 +202,16 @@ def main():
     oc_p = sub.add_parser("outcomes", help="Which scoring signals predicted GO / NO-GO verdicts")
     oc_p.add_argument("--research-path", default=None)
     oc_p.set_defaults(func=cmd_outcomes)
+
+    pr_p = sub.add_parser("probe", help="Scan small MCP-server repos for the SSRF idiom")
+    pr_p.add_argument("-n", type=int, default=30, help="How many repos to scan")
+    pr_p.add_argument("--min-stars", type=int, default=10)
+    pr_p.add_argument("--max-stars", type=int, default=800)
+    pr_p.add_argument("--pushed-days", type=int, default=60, help="Pushed within this many days")
+    pr_p.add_argument("--regex-only", action="store_true",
+                      help="Skip Semgrep taint tracking; use the line regex")
+    pr_p.add_argument("--out", default="out")
+    pr_p.set_defaults(func=cmd_probe)
 
     backlog_p = sub.add_parser("backlog", help="Show ranked open leads")
     backlog_p.add_argument("--include-stale", action="store_true")
