@@ -6,6 +6,7 @@
   set-status  set a lead's status (used when you label an issue)
   pull        (older) HackerOne Hacktivity triage with the Anthropic API
   backlog     show ranked open leads
+  watch       rank new commits in watched repos for review before others sweep them
   homes       is anyone home? rank repos by whether a private report would be answered
   probe       scan small MCP-server repos for the SSRF idiom (primary discovery)
 """
@@ -166,6 +167,27 @@ def cmd_homes(args):
           f"Report: {out / 'homes.md'}")
 
 
+def cmd_watch(args):
+    """Rank new commits in watched repos. Writes leads only without --dry-run."""
+    from . import watch
+    cfg = load_config(require_key=False, require_research_repo=False)
+    root = Path(args.research_path or cfg.research_repo_path or "")
+    if not str(root) or not root.exists():
+        print("Research repo not found: pass --research-path or set RESEARCH_REPO_PATH.", file=sys.stderr)
+        sys.exit(1)
+    try:
+        repos = watch.load_watchlist(Path(args.watchlist or root / "watchlist.yaml"))
+    except (OSError, ValueError) as e:
+        print(f"Watchlist problem: {e}", file=sys.stderr)
+        sys.exit(1)
+    result = watch.run(root, repos, days=args.days, top=args.top, per_repo=args.per_repo, dry_run=args.dry_run)
+    md = watch.render(result, args.days)
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "watch.md").write_text(md, encoding="utf-8")
+    print(md)
+
+
 def cmd_probe(args):
     """Clone ~N small MCP servers read-only and list SSRF-shaped lines to read."""
     from . import probe
@@ -243,6 +265,16 @@ def main():
     ho_p.add_argument("--limit", type=int, default=60, help="Max repos to check")
     ho_p.add_argument("--out", default="out")
     ho_p.set_defaults(func=cmd_homes)
+    wa_p = sub.add_parser("watch", help="Rank new commits in watched repos")
+    wa_p.add_argument("--research-path", default=None)
+    wa_p.add_argument("--watchlist", default=None, help="Default: watchlist.yaml in the research repo")
+    wa_p.add_argument("--days", type=int, default=7)
+    wa_p.add_argument("--top", type=int, default=5)
+    wa_p.add_argument("--per-repo", type=int, default=2)
+    wa_p.add_argument("--out", default="out")
+    wa_p.add_argument("--dry-run", action="store_true", help="Don't write leads or state")
+    wa_p.set_defaults(func=cmd_watch)
+
     pr_p = sub.add_parser("probe", help="Scan small MCP-server repos for the SSRF idiom")
     pr_p.add_argument("-n", type=int, default=30, help="How many repos to scan")
     pr_p.add_argument("--min-stars", type=int, default=10)
