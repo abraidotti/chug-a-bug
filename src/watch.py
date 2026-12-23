@@ -220,6 +220,7 @@ def run(root: Path, repos: list[str], days: int = 7, top: int = 5, per_repo: int
         if len(picked) >= top:
             break
         if counts.get(c["repo"], 0) < per_repo and not (lead_path(root, c) / "lead.md").exists():
+            c["path"] = lead_path(root, c).relative_to(Path(root)).as_posix()
             picked.append(c)
             counts[c["repo"]] = counts.get(c["repo"], 0) + 1
     if not dry_run:
@@ -229,6 +230,23 @@ def run(root: Path, repos: list[str], days: int = 7, top: int = 5, per_repo: int
         state.update({r["repo"]: r["head"] for r in results if r["head"] and not r["error"]})
         state_file.write_text(json.dumps(state, indent=1, sort_keys=True) + "\n", encoding="utf-8")
     return {"results": results, "ranked": ranked, "picked": picked}
+
+
+def build_issue(c: dict, repo_url: str | None = None) -> dict:
+    """An issue body in the same shape as leads.build_issue, so the research
+    repo's existing lead-decision workflow (label -> status) works on these
+    too. There is no advisory: the lead-path marker is what it relies on."""
+    link = f"{repo_url}/tree/main/{c['path']}" if repo_url else c["path"]
+    body = (
+        f"**Score {c['score']}**: {'; '.join(c['reasons'])}\n\n"
+        f"New code to review, not a known bug. {c['added']} new source lines in `{c['repo']}`.\n\n"
+        f"Commit: https://github.com/{c['repo']}/commit/{c['sha']} ({c['date'][:10]})\n\n"
+        f"Lead folder: {link}\n\n"
+        f"Decide by adding a label: `pursue`, `watch` or `drop`.\n\n"
+        f"<!-- lead-path: {c['path']} -->\n"
+    )
+    return {"title": f"[{c['score']}] {c['repo']}: {c['subject']}"[:200],
+            "body": body, "labels": ["lead"], "path": c["path"]}
 
 
 def render(r: dict, days: int) -> str:

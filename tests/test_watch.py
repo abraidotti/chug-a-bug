@@ -68,3 +68,14 @@ def test_server_go_cmd_not_penalized():
     )
     s = watch.score_change("add route", "Ann", watch.parse_diff(diff))
     assert not any("local CLI/dev tool" in r for r in s["reasons"])
+
+
+def test_run_adds_lead_path_and_build_issue(tmp_path):
+    def scan(repo, days, last):
+        return {"repo": repo, "head": "h1", "error": None, "truncated": False, "changes": [_change()]}
+
+    r = watch.run(tmp_path, ["o/r"], scan=scan)
+    c = r["picked"][0]
+    assert c["path"] == "targets/repo__o_r/change-aaaaaaaaaa"
+    issue = watch.build_issue(c, repo_url="https://github.com/abraidotti/bug-mugger")
+    assert issue["labels"] == ["lead"] and "<!-- lead-path: targets/repo__o_r/change-aaaaaaaaaa -->" in issue["body"]
