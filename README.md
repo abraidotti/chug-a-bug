@@ -125,6 +125,9 @@ python -m src.cli homes --ai                                   # repos behind re
 python -m src.cli homes --source topic --max-advisories 0      # never-reported MCP repos
 python -m src.cli homes --repo owner/name --repo owner/other   # specific repos
 
+# New code in watched repos (watchlist.yaml in the research repo)
+python -m src.cli watch --research-path PATH --days 30 --dry-run
+
 # Research backlog
 python -m src.cli backlog
 ```
