@@ -29,6 +29,12 @@ _SKIP_EXTRA = {"examples", "example", "fixtures", "scripts", "e2e", "bench", "be
 _BOT = re.compile(r"\[bot\]|dependabot|renovate", re.I)
 _NOISE_SUBJECT = re.compile(r"^(chore\(deps|build\(deps|deps?:|bump |release\b|version packages|docs?[:(])", re.I)
 _SECURITY_SUBJECT = re.compile(r"\b(security|vulnerab|CVE-\d|GHSA-)", re.I)
+# A path under a dev-tool directory, in a language with no long-running server
+# of its own (Go's cmd/ is excluded: there it's usually the server's own
+# entrypoint, not a local CLI). A commit touching ONLY such paths is a tool
+# the developer runs on their own machine, not attacker-reachable code.
+_CLI_DIR = re.compile(r"(^|/)(cli|bin|scripts?|tools?|devtools?)(/|$)")
+_CLI_EXT = (".ts", ".tsx", ".js", ".mjs", ".cjs", ".mts", ".py", ".rb")
 
 # (label, points, pattern). Each counts once per commit, however many lines match.
 SURFACE = [
@@ -110,6 +116,8 @@ def score_change(subject: str, author: str, files: dict) -> dict | None:
         add(-30, "too big for one review")
     if _SECURITY_SUBJECT.search(subject):
         add(-20, "security fix, already being looked at")
+    if all(_CLI_DIR.search(p) and p.endswith(_CLI_EXT) for p in files):
+        add(-35, "local CLI/dev tool, not server-side")
     where = [w for label, _, _ in _SURFACE for w in hits.get(label, [])[:2]]
     return {"score": score, "reasons": reasons, "added": added,
             "where": list(dict.fromkeys(where))[:10], "files": sorted(files)[:15]}
