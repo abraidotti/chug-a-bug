@@ -1,0 +1,46 @@
+name: homes
+
+# On-demand "is anyone home?" report: ranks repos by whether a private report
+# would get answered (see src/homes.py). Read-only, no secrets beyond the
+# default token, no schedule — run it by hand when picking or refreshing a
+# watchlist for the `watch` command.
+on:
+  workflow_dispatch:
+    inputs:
+      source:
+        description: "Candidate source: repos behind recent advisories, or the MCP topic search"
+        type: choice
+        options: ["advisories", "topic"]
+        default: "topic"
+      days:
+        description: "Advisory look-back (only used with source=advisories)"
+        default: "30"
+      max_advisories:
+        description: "Drop repos with more than this many published advisories (blank for no limit, 0 for never-reported)"
+        default: "0"
+      limit:
+        description: "Max repos to check"
+        default: "60"
+
+permissions:
+  contents: read
+
+jobs:
+  homes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Run homes
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          flag=""
+          [ -n "${{ inputs.max_advisories }}" ] && flag="--max-advisories ${{ inputs.max_advisories }}"
+          python -m src.cli homes --source "${{ inputs.source }}" --days "${{ inputs.days }}" \
+            --limit "${{ inputs.limit }}" $flag --out out
+          cat out/homes.md >> "$GITHUB_STEP_SUMMARY"
