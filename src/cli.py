@@ -182,9 +182,11 @@ def cmd_watch(args):
         sys.exit(1)
     result = watch.run(root, repos, days=args.days, top=args.top, per_repo=args.per_repo, dry_run=args.dry_run)
     md = watch.render(result, args.days)
+    issues = [watch.build_issue(c, args.repo_url) for c in result["picked"]]
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     (out / "watch.md").write_text(md, encoding="utf-8")
+    (out / "issues.json").write_text(json.dumps(issues, indent=1), encoding="utf-8")
     print(md)
 
 
@@ -271,6 +273,7 @@ def main():
     wa_p.add_argument("--days", type=int, default=7)
     wa_p.add_argument("--top", type=int, default=5)
     wa_p.add_argument("--per-repo", type=int, default=2)
+    wa_p.add_argument("--repo-url", default=None, help="Research repo URL, for links in issues")
     wa_p.add_argument("--out", default="out")
     wa_p.add_argument("--dry-run", action="store_true", help="Don't write leads or state")
     wa_p.set_defaults(func=cmd_watch)
