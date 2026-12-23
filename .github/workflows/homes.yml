@@ -44,3 +44,7 @@ jobs:
           python -m src.cli homes --source "${{ inputs.source }}" --days "${{ inputs.days }}" \
             --limit "${{ inputs.limit }}" $flag --out out
           cat out/homes.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: homes-report
+          path: out/homes.md
