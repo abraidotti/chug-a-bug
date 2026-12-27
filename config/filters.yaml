@@ -98,8 +98,8 @@ advisories:
 
 # Weekly digest (`digest` command).
 digest:
-  top_n: 10              # new leads stubbed into the research repo each run
-  issue_leads: 5         # of those, how many also get their own issue
+  top_n: 5               # new leads stubbed into the research repo each run (0 GO from ~11 advisory leads; new-code review gets the slots)
+  issue_leads: 3         # of those, how many also get their own issue
   stale_watch_days: 14   # nag about `watch` leads untouched this long
 
 # Freshness buckets used by `backlog`, in days since disclosure.

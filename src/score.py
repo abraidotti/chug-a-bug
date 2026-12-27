@@ -28,7 +28,7 @@ DEFAULT_CWE_WEIGHTS = {
     "CWE-190": 65, "CWE-918": 65, "CWE-20": 60, "CWE-502": 60,
     "CWE-639": 50, "CWE-285": 50, "CWE-287": 50, "CWE-306": 50,
     "CWE-862": 50, "CWE-863": 50,
-    "CWE-400": 45, "CWE-770": 45,
+    "CWE-400": 35, "CWE-770": 35,  # DoS: crowded, often out of scope (method review 2026-12-27)
 }
 DEFAULT_CWE_WEIGHT = 40
 

@@ -79,3 +79,17 @@ def test_run_adds_lead_path_and_build_issue(tmp_path):
     assert c["path"] == "targets/repo__o_r/change-aaaaaaaaaa"
     issue = watch.build_issue(c, repo_url="https://github.com/abraidotti/bug-mugger")
     assert issue["labels"] == ["lead"] and "<!-- lead-path: targets/repo__o_r/change-aaaaaaaaaa -->" in issue["body"]
+
+
+def test_entry_point_with_sink_gets_reachability_bonus():
+    diff = """diff --git a/srv/api.go b/srv/api.go
+--- a/srv/api.go
++++ b/srv/api.go
+@@ -1,0 +1,2 @@
++mux.HandleFunc("/get", h)
++p := filepath.Join(root, name)
+"""
+    s = watch.score_change("add handler", "Ann", watch.parse_diff(diff))
+    assert "network-facing entry point with a risky sink +15" in s["reasons"]
+    only_sink = watch.score_change("x", "Ann", watch.parse_diff(diff.replace('mux.HandleFunc("/get", h)', 'x := 1')))
+    assert not any("entry point" in r for r in only_sink["reasons"])

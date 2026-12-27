@@ -15,8 +15,8 @@ repo only ever holds the tool: no findings, no target-specific notes.
 ## The path so far
 
 Each phase started from a reasonable bet, ran into a wall, and taught us
-something the next phase is built on. Totals so far: **11 leads researched,
-11 NO-GO** — which is itself the most useful data we have.
+something the next phase is built on. Totals so far: **16 leads researched,
+15 NO-GO, 1 MAYBE** (a new-code lead that reproduced locally once; not yet reported). All 11 advisory leads were NO-GO.
 
 ### 1. Rank fresh advisories for leftover variants (`advisories`, `digest`)
 

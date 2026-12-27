@@ -49,6 +49,7 @@ SURFACE = [
     ("SQL built from strings", 20, r"(?i)(select|insert|update|delete)\b[^\n]*\b(from|into|set|where)\b[^\n]*(\+|\$\{|%s|\{\w)"),
     ("untrusted parsing", 10, r"json\.Unmarshal|xml\.Unmarshal|JSON\.parse\(|ParseForm|multipart"),
 ]
+_ENTRY_LABELS = {"request handler", "MCP tool", "auth check"}
 _SURFACE = [(label, pts, re.compile(rx)) for label, pts, rx in SURFACE]
 
 
@@ -107,6 +108,11 @@ def score_change(subject: str, author: str, files: dict) -> dict | None:
         score += points
         reasons.append(f"{why} {points:+d}")
 
+    # Reachability: a request handler / MCP tool / auth check next to another
+    # risky sink is attacker-reachable code, not a local helper. (Method review
+    # 2026-12-27: the only reproduced candidate so far was server-side authz.)
+    if hits.keys() & _ENTRY_LABELS and hits.keys() - _ENTRY_LABELS:
+        add(15, "network-facing entry point with a risky sink")
     added = sum(len(f["added"]) for f in files.values())
     if any(f["new"] for f in files.values()):
         add(20, "new source file")
