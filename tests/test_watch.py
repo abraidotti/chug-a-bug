@@ -93,3 +93,19 @@ def test_entry_point_with_sink_gets_reachability_bonus():
     assert "network-facing entry point with a risky sink +15" in s["reasons"]
     only_sink = watch.score_change("x", "Ann", watch.parse_diff(diff.replace('mux.HandleFunc("/get", h)', 'x := 1')))
     assert not any("entry point" in r for r in only_sink["reasons"])
+
+
+def test_auth_check_alone_is_not_an_entry_point():
+    # "auth check" matches api_key/bearer/permission; a local tool that reads a
+    # key and calls out must not score as network-facing.
+    diff = """diff --git a/cli/main.go b/cli/main.go
+--- a/cli/main.go
++++ b/cli/main.go
+@@ -1,0 +1,2 @@
++apiKey := os.Getenv("API_KEY")
++resp, _ := http.Get(url)
+"""
+    s = watch.score_change("add sync", "Ann", watch.parse_diff(diff))
+    labels = {r.rsplit(" ", 1)[0] for r in s["reasons"]}
+    assert "auth check" in labels and "outbound request" in labels
+    assert not any("entry point" in r for r in s["reasons"])
