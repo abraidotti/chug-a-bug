@@ -252,7 +252,7 @@ def main():
     st_p.add_argument("--status", required=True)
     st_p.set_defaults(func=cmd_set_status)
 
-    oc_p = sub.add_parser("outcomes", help="Which scoring signals predicted GO / NO-GO verdicts")
+    oc_p = sub.add_parser("outcomes", help="Which scoring signals, lanes and bug patterns predicted GO / NO-GO verdicts")
     oc_p.add_argument("--research-path", default=None)
     oc_p.set_defaults(func=cmd_outcomes)
 
