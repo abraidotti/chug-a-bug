@@ -49,7 +49,10 @@ SURFACE = [
     ("SQL built from strings", 20, r"(?i)(select|insert|update|delete)\b[^\n]*\b(from|into|set|where)\b[^\n]*(\+|\$\{|%s|\{\w)"),
     ("untrusted parsing", 10, r"json\.Unmarshal|xml\.Unmarshal|JSON\.parse\(|ParseForm|multipart"),
 ]
-_ENTRY_LABELS = {"request handler", "MCP tool", "auth check"}
+# Only true network entry points count for the reachability bonus. "auth check"
+# is deliberately excluded: its regex matches api_key / bearer / permission, so
+# a local CLI that reads a key and calls out would otherwise score as reachable.
+_ENTRY_LABELS = {"request handler", "MCP tool"}
 _SURFACE = [(label, pts, re.compile(rx)) for label, pts, rx in SURFACE]
 
 
