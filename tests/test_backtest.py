@@ -137,10 +137,10 @@ def test_replay_ranks_the_introducing_commit_against_its_week(tmp_path):
             commit("cmd", "subprocess.run(c)", "y = 2")]
     with backtest.gzip.open(backtest._week_file(tmp_path, "A1"), "wt", encoding="utf-8") as f:
         json.dump(week, f)
-    cases = [{"id": "A1", "repo": "o/a", "split": "tune", "landed": "bug"},
+    cases = [{"id": "A1", "repo": "o/a", "split": "tune", "landed": "bug", "cwes": ["CWE-400"]},
              {"id": "A2", "repo": "o/b", "split": "tune", "fail": "clone failed"}]
     rows = backtest.replay(cases, tmp_path)
-    assert [(r["id"], r["commits"], r["rank"], r["size_rank"]) for r in rows] == [("A1", 3, 2, 3)]
+    assert [(r["id"], r["commits"], r["rank"], r["size_rank"], r["dos"]) for r in rows] == [("A1", 3, 2, 3, True)]
     assert backtest.summarize(rows) == {"cases": 1, "watch": 1, "biggest": 0, "random": 0.7, "no_score": 0}
 
 
@@ -155,3 +155,29 @@ def test_compare_lists_gained_and_lost():
            {"id": "new", "rank": 1}]
     before = [{"id": "a", "rank": 3}, {"id": "b", "rank": 2}, {"id": "c", "rank": 1}, {"id": "d", "rank": 4}]
     assert backtest.compare(now, before) == (["a"], ["b"])
+
+
+@pytest.mark.parametrize("cwes, expected", [
+    (["CWE-400", "CWE-1333"], True),
+    (["CWE-400", "CWE-22"], False),     # a mix still includes a bug worth hunting
+    (["CWE-862"], False),
+    ([], False),
+])
+def test_dos_only_needs_every_cwe_to_be_dos(cwes, expected):
+    assert backtest.dos_only(cwes) is expected
+
+
+def test_report_leads_with_busy_weeks_and_separates_dos():
+    def row(i, commits, dos, rank, size_rank):
+        return {"id": i, "commits": commits, "dos": dos, "rank": rank, "size_rank": size_rank}
+    rows = [row("path", 5, False, 1, 9), row("authz", 20, False, None, 9), row("sqli", 20, False, 2, 1),
+            row("redos", 5, True, 7, 1), row("tiny", 4, False, 1, 1), row("tinydos", 1, True, None, 1)]
+    before = [{**r, "rank": {"path": 3, "redos": 1, "tiny": 4}.get(r["id"], r["rank"])} for r in rows]
+    lines = backtest.render(rows, [], "tune", before).splitlines()
+    table = [line.rsplit(maxsplit=5) for line in lines if line.startswith(("busy weeks", "all weeks"))]
+    assert table == [["busy weeks, not DoS", "3", "2", "1", "0.6", "1"],
+                     ["busy weeks, DoS only", "1", "0", "1", "0.4", "0"],
+                     ["busy weeks, all", "4", "2", "2", "1.0", "1"],
+                     ["all weeks", "6", "3", "4", "2.5", "2"]]
+    assert [line for line in lines if line.startswith("  ")][-3:] == [
+        "  + path (busy week, not DoS)", "  + tiny (quiet week, not DoS)", "  - redos (busy week, DoS)"]

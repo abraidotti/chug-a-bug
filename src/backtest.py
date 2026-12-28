@@ -19,6 +19,9 @@ Read-only, like `watch`: clones are never checked out, and nothing in them is ru
 
 Limits: the commit that last wrote a line isn't always the one that made it unsafe,
 and blame favours big commits. So always compare with the biggest-first baseline.
+
+Read the report's first line: busy weeks, without the denial-of-service cases. In a
+quiet week almost any ranking hits, and `watch` isn't meant to look for DoS bugs.
 """
 import gzip
 import json
@@ -37,6 +40,8 @@ from .advisories import _headers
 TOP = 2                # watch's per-repo pick limit
 HALF_WEEK = timedelta(days=3, hours=12)
 BUSY = 5               # weeks with fewer source commits are nearly free hits
+# Weaknesses that only take a service down: resource exhaustion, slow regexes, crashes.
+_DOS = {f"CWE-{n}" for n in (248, 400, 401, 404, 405, 407, 409, 476, 606, 674, 770, 771, 772, 789, 834, 835, 1333)}
 _COMMIT = re.compile(r"^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/commit/([0-9a-f]{7,40})$")
 _HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+")
 _COMMENT = ("#", "//", "*", "/*", "import ", "from ")
@@ -226,6 +231,11 @@ def _score(c: dict) -> int | None:
     return s["score"] if s else None
 
 
+def dos_only(cwes: list[str]) -> bool:
+    """True if every CWE is denial of service. No CWE, or a mix, counts as not DoS."""
+    return bool(cwes) and set(cwes) <= _DOS
+
+
 def replay(cases: list[dict], cache: Path) -> list[dict]:
     """Rank the bug-introducing commit of every traced case within its week."""
     rows = []
@@ -237,6 +247,7 @@ def replay(cases: list[dict], cache: Path) -> list[dict]:
             week = json.load(f)
         at = next(n for n, x in enumerate(week) if x["sha"] == c["landed"])
         rows.append({"id": c["id"], "repo": c["repo"], "split": c["split"], "commits": len(week),
+                     "dos": dos_only(c["cwes"]),
                      "rank": rank_of(at, [_score(x) for x in week]),
                      "size_rank": rank_of(at, [_size(x) for x in week])})
     return rows
@@ -262,15 +273,22 @@ def compare(rows: list[dict], before: list[dict]) -> tuple[list[str], list[str]]
 
 
 def render(rows: list[dict], cases: list[dict], split: str, before: list[dict] | None = None) -> str:
-    lines = [f"Bug-introducing commit in its repo's top {TOP} for the week ({split} cases)", "",
-             f"{'':<34}{'cases':>7}{'watch':>7}{'biggest':>9}{'random':>8}{'no score':>10}"]
-    for name, part in (("all", rows), (f"weeks with {BUSY}+ source commits", [r for r in rows if r["commits"] >= BUSY])):
+    busy = [r for r in rows if r["commits"] >= BUSY]
+    lines = [f"Bug-introducing commit in its repo's top {TOP} for the week ({split} cases)",
+             f"Busy = weeks with {BUSY}+ source commits. The first line is the one to improve.", "",
+             f"{'':<24}{'cases':>7}{'watch':>7}{'biggest':>9}{'random':>8}{'no score':>10}"]
+    for name, part in (("busy weeks, not DoS", [r for r in busy if not r["dos"]]),
+                       ("busy weeks, DoS only", [r for r in busy if r["dos"]]),
+                       ("busy weeks, all", busy),
+                       ("all weeks", rows)):
         s = summarize(part)
-        lines.append(f"{name:<34}{s['cases']:>7}{s['watch']:>7}{s['biggest']:>9}{s['random']:>8}{s['no_score']:>10}")
+        lines.append(f"{name:<24}{s['cases']:>7}{s['watch']:>7}{s['biggest']:>9}{s['random']:>8}{s['no_score']:>10}")
     if before is not None:
         gained, lost = compare(rows, before)
+        kind = {r["id"]: f"{'busy' if r['commits'] >= BUSY else 'quiet'} week, {'DoS' if r['dos'] else 'not DoS'}"
+                for r in rows}
         lines += ["", f"Compared with the earlier run: {len(gained)} gained, {len(lost)} lost"]
-        lines += [f"  + {i}" for i in gained] + [f"  - {i}" for i in lost]
+        lines += [f"  + {i} ({kind[i]})" for i in gained] + [f"  - {i} ({kind[i]})" for i in lost]
     fails = Counter(c["fail"] for c in cases if c.get("fail"))
     if fails:
         lines += ["", "Unusable cases (both splits): " + ", ".join(f"{n} {why}" for why, n in fails.most_common())]
