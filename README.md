@@ -129,6 +129,10 @@ python -m src.cli homes --repo owner/name --repo owner/other   # specific repos
 # New code in watched repos (watchlist.yaml in the research repo)
 python -m src.cli watch --research-path PATH --days 30 --dry-run
 
+# Does the watch ranking find commits that introduced known bugs?
+python -m src.cli backtest --research-path PATH                    # the first run traces cases: minutes
+python -m src.cli backtest --research-path PATH --compare OLD.json # after a scoring change: gained / lost
+
 # Research backlog
 python -m src.cli backlog
 ```
