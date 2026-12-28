@@ -114,6 +114,7 @@ python -m src.cli advisories                    # rank recent advisories (prints
 python -m src.cli digest --dry-run              # build the weekly digest, write nothing
 python -m src.cli digest --research-path PATH   # write lead stubs + snapshot
 python -m src.cli set-status --lead-path targets/<pkg>/<id> --status dropped
+python -m src.cli sync-verdicts --research-path PATH --issues issues.json  # NO-GO: dropped; GO/MAYBE: plan an issue
 python -m src.cli outcomes --research-path PATH # which signals predicted which verdicts
 
 # Phase 2: idiom scan (Semgrep if found on PATH or via SEMGREP_BIN; else regex)
@@ -147,8 +148,9 @@ pip install semgrep       # optional, for `probe` taint tracking
 calls (`digest` enrichment, `probe`, `homes`). A token with no scopes is
 enough: everything reads public data.
 
-The research repo runs `digest` weekly via GitHub Actions and syncs lead
-status from issue labels, using the built-in `GITHUB_TOKEN`.
+The research repo runs `digest` and `watch` weekly via GitHub Actions. They only
+write lead folders; `sync-verdicts` opens an issue once triage says GO or MAYBE.
+Lead status syncs from issue labels, using the built-in `GITHUB_TOKEN`.
 
 ## Ground rules
 

@@ -4,6 +4,7 @@
   digest      same ranking, then write lead stubs + snapshot into the research
               repo and produce the weekly digest and per-lead issue texts
   set-status  set a lead's status (used when you label an issue)
+  sync-verdicts  drop NO-GO leads and plan the issues for GO / MAYBE ones
   pull        (older) HackerOne Hacktivity triage with the Anthropic API
   backlog     show ranked open leads
   watch       rank new commits in watched repos for review before others sweep them
@@ -76,7 +77,7 @@ def cmd_digest(args):
 
     prev = leads.previous_snapshot(root, date)
     stale = leads.stale_watch_leads(root, dg["stale_watch_days"])
-    digest_md = leads.build_digest(date, result, new_leads, prev, stale, len(issue_leads))
+    digest_md = leads.build_digest(date, result, new_leads, prev, stale)
     issues = [leads.build_issue(i, rel_paths[i["id"]], args.repo_url) for i in issue_leads]
 
     out = Path(args.out)
@@ -97,6 +98,22 @@ def cmd_set_status(args):
         print(f"set-status failed: {e}", file=sys.stderr)
         sys.exit(1)
     print(f"{args.lead_path}: {old} -> {args.status}")
+
+
+def cmd_sync_verdicts(args):
+    """Drop NO-GO leads and write the issue changes (open/edit/close) to --out."""
+    from . import verdicts
+    cfg = load_config(require_key=False, require_research_repo=False)
+    root = Path(args.research_path or cfg.research_repo_path or "")
+    if not (root / "targets").is_dir():
+        print("Research repo not found: pass --research-path or set RESEARCH_REPO_PATH.", file=sys.stderr)
+        sys.exit(1)
+    issues = json.loads(Path(args.issues).read_text(encoding="utf-8"))
+    plan = verdicts.sync(root, issues, args.repo_url, dry_run=args.dry_run)
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "verdicts.json").write_text(json.dumps(plan, indent=1), encoding="utf-8")
+    print(verdicts.render(plan))
 
 
 def cmd_outcomes(args):
@@ -251,6 +268,15 @@ def main():
     st_p.add_argument("--lead-path", required=True, help="e.g. targets/pip__foo/CVE-2026-1")
     st_p.add_argument("--status", required=True)
     st_p.set_defaults(func=cmd_set_status)
+
+    sv_p = sub.add_parser("sync-verdicts", help="Drop NO-GO leads; plan issues for GO / MAYBE leads")
+    sv_p.add_argument("--research-path", default=None)
+    sv_p.add_argument("--issues", required=True,
+                      help="JSON from: gh issue list --label lead --state all --json number,state,title,body")
+    sv_p.add_argument("--repo-url", default=None, help="Research repo URL, for links in issues")
+    sv_p.add_argument("--out", default="out", help="Directory for verdicts.json")
+    sv_p.add_argument("--dry-run", action="store_true", help="Don't change any lead.md")
+    sv_p.set_defaults(func=cmd_sync_verdicts)
 
     oc_p = sub.add_parser("outcomes", help="Which scoring signals, lanes and bug patterns predicted GO / NO-GO verdicts")
     oc_p.add_argument("--research-path", default=None)

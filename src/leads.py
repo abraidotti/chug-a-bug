@@ -165,7 +165,7 @@ def stale_watch_leads(root: Path, stale_days: int) -> list[dict]:
 
 
 def build_digest(date: str, result: dict, new_leads: list[dict], prev: dict | None,
-                 stale: list[dict], issue_count: int) -> str:
+                 stale: list[dict]) -> str:
     total = result["total"]
     trend = ""
     if prev:
@@ -202,9 +202,8 @@ def build_digest(date: str, result: dict, new_leads: list[dict], prev: dict | No
 
     lines += [
         "## What to do", "",
-        f"The top {issue_count} leads each have their own issue. Label it `pursue`, `watch` or `drop`; "
-        "the status is written back to the lead file automatically. To research one, open a chat in the "
-        "Claude app, attach this repo and chug-a-bug, and say which lead.",
+        "Nothing yet: a lead gets an issue only once triage says GO or MAYBE. To research one sooner, open "
+        "a chat in the Claude app, attach this repo and chug-a-bug, and say which lead.",
     ]
     return "\n".join(lines) + "\n"
 
