@@ -36,43 +36,24 @@ _SECURITY_SUBJECT = re.compile(r"\b(security|vulnerab|CVE-\d|GHSA-)", re.I)
 _CLI_DIR = re.compile(r"(^|/)(cli|bin|scripts?|tools?|devtools?)(/|$)")
 _CLI_EXT = (".ts", ".tsx", ".js", ".mjs", ".cjs", ".mts", ".py", ".rb")
 
-# Titles that say the change is about who may do what.
-_ACCESS_SUBJECT = re.compile(
-    r"\b(access|auth\w*|permissions?|scoped?|roles?|tokens?|tenants?|sessions?|sign-?in|log-?in|acl|iam|sts|"
-    r"share\w*|isolation|allow-?list)\b", re.I)
-_CHORE_SUBJECT = re.compile(r"^(refactor|perf|tests?|style|ci|build|chore|docs?)\b", re.I)
-
 # (label, points, pattern). Each counts once per commit, however many lines match.
-# Risky operations. Only the strongest MAX_SINKS count: a big commit touches many
-# kinds, and that says more about its size than about its risk.
-MAX_SINKS = 2
 SURFACE = [
     ("command execution", 25, r"exec\.Command|subprocess\.|os\.system\(|child_process|execSync\(|\bspawn\(|shell\s*=\s*True"),
     ("archive extraction", 25, r"archive/(zip|tar)|zipfile\.|tarfile\.|extractall\(|\.Extract\(|unzip|untar"),
     ("deserialization", 20, r"pickle\.loads?|yaml\.load\(|yaml\.unsafe|gob\.NewDecoder|unserialize\(|ObjectInputStream"),
+    ("auth check", 20, r"(?i)authori[sz]|authenticat|\bjwt\b|bearer|api[_-]?key|permission|\btoken\.(verify|valid)|verify(signature|token)"),
     ("file path handling", 20, r"filepath\.Join|os\.path\.join|path\.(join|resolve)\(|os\.(Open|Create|WriteFile|ReadFile|Remove)\w*\(|\bopen\([^)]*(path|name|file)"),
     ("outbound request", 15, r"\bfetch\(|http\.(Get|Post|NewRequest)|requests\.(get|post|request)|httpx\.|urlopen\(|axios\b"),
+    ("request handler", 15, r"HandleFunc\(|\.Handle\(|@(app|router)\.(get|post|put|delete|patch|route)\b|\b(app|router)\.(get|post|put|delete|patch|use)\("),
+    ("MCP tool", 15, r"@\w+\.tool\b|registerTool\(|\.tool\(\s*['\"`]|AddTool\(|CallToolRequest"),
     ("SQL built from strings", 20, r"(?i)(select|insert|update|delete)\b[^\n]*\b(from|into|set|where)\b[^\n]*(\+|\$\{|%s|\{\w)"),
     ("untrusted parsing", 10, r"json\.Unmarshal|xml\.Unmarshal|JSON\.parse\(|ParseForm|multipart"),
 ]
-# Where outside input arrives. Counts once, whichever matches.
-ENTRY = [
-    ("request handler", 20, r"HandleFunc\(|\.Handle\(|@\w*(app|router)\.(get|post|put|delete|patch|route)\b"
-     r"|\b(app|router|server)\.(get|post|put|delete|patch|use)\(|fiber\.Ctx|\*http\.Request|gin\.Context|echo\.Context"
-     r"|\bDepends\(|request\.(headers|query|cookies|body|state)|req\.(headers|query|body|params)"),
-    ("MCP tool", 20, r"@\w+\.tool\b|registerTool\(|\.tool\(\s*['\"`]|AddTool\(|CallToolRequest"),
-]
-# Code that decides who may do what, as opposed to code that only mentions a key or
-# a permission (a client reading API_KEY). A mention is worth little and never
-# makes a commit look reachable.
-ACCESS = [
-    ("access decision", 30, r"(?i)\bauthori[sz]e\w*\(|\b(check|verify|validate|require|has|can|enforce|ensure)_?\w*"
-     r"(access|permission|auth|scope|role|token|owner|signature|tenant)\w*\(|\bis_?(admin|allowed|authori[sz]ed|owner)\b"
-     r"|unauthori[sz]ed|forbidden|access_?denied|\b40[13]\b|compare_digest|ConstantTimeCompare|timingSafeEqual"
-     r"|(allow|deny|block)_?list"),
-    ("auth mention", 10, r"(?i)authori[sz]|authenticat|\bjwt\b|bearer|api[_-]?key|permission|\btoken\.(verify|valid)|verify(signature|token)"),
-]
-_SURFACE = [(label, pts, re.compile(rx)) for label, pts, rx in ACCESS + ENTRY + SURFACE]
+# Only true network entry points count for the reachability bonus. "auth check"
+# is deliberately excluded: its regex matches api_key / bearer / permission, so
+# a local CLI that reads a key and calls out would otherwise score as reachable.
+_ENTRY_LABELS = {"request handler", "MCP tool"}
+_SURFACE = [(label, pts, re.compile(rx)) for label, pts, rx in SURFACE]
 
 
 def is_source(path: str) -> bool:
@@ -120,38 +101,28 @@ def score_change(subject: str, author: str, files: dict) -> dict | None:
     if not hits:
         return None
     score, reasons = 0, []
+    for label, pts, _ in _SURFACE:
+        if label in hits:
+            score += pts
+            reasons.append(f"{label} +{pts}")
 
     def add(points, why):
         nonlocal score
         score += points
         reasons.append(f"{why} {points:+d}")
 
-    # Within each group the lists are ordered or equal, so the first hit is the one
-    # that counts for access and entry.
-    access = next(((label, pts) for label, pts, _ in ACCESS if label in hits), None)
-    entry = next(((label, pts) for label, pts, _ in ENTRY if label in hits), None)
-    sinks = sorted(((label, pts) for label, pts, _ in SURFACE if label in hits), key=lambda s: -s[1])
-    for label, pts in [x for x in (access, entry) if x] + sinks[:MAX_SINKS]:
-        add(pts, label)
-    # Reachability: outside input next to an access decision or a risky operation is
-    # attacker-reachable code, not a local helper.
-    if entry and "access decision" in hits:
-        add(20, "entry point that decides access")
-    elif entry and sinks:
+    # Reachability: a request handler / MCP tool / auth check next to another
+    # risky sink is attacker-reachable code, not a local helper. (Method review
+    # 2026-12-27: the only reproduced candidate so far was server-side authz.)
+    if hits.keys() & _ENTRY_LABELS and hits.keys() - _ENTRY_LABELS:
         add(15, "network-facing entry point with a risky sink")
-    if _ACCESS_SUBJECT.search(subject):
-        add(15, "title is about access")
-    if _CHORE_SUBJECT.search(subject):
-        add(-20, "refactor, release or tooling title")
-    # Size earns nothing: it made the score track commit length (rank correlation
-    # 0.77 over 337 commits), and long commits are harder to review.
     added = sum(len(f["added"]) for f in files.values())
     if any(f["new"] for f in files.values()):
-        add(5, "new source file")
+        add(20, "new source file")
+    if added >= 100:
+        add(10 if added < 400 else 20, f"{added} new lines")
     if added > 3000:
         add(-30, "too big for one review")
-    elif added > 1500:
-        add(-15, "long for one review")
     if _SECURITY_SUBJECT.search(subject):
         add(-20, "security fix, already being looked at")
     if all(_CLI_DIR.search(p) and p.endswith(_CLI_EXT) for p in files):
