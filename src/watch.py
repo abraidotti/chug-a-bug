@@ -142,6 +142,12 @@ def _git(*args: str, timeout: int = 180) -> str | None:
     return r.stdout.decode("utf-8", errors="replace") if r.returncode == 0 else None
 
 
+def commit_diff(clone: str, sha: str) -> str | None:
+    """What a commit changed against its first parent. None if that can't be read."""
+    return _git("-C", clone, "diff", "--unified=0", "--no-color", "--no-ext-diff",
+                "--no-textconv", f"{sha}^1", sha)
+
+
 def scan_repo(repo: str, days: int, last_sha: str | None, max_commits: int = 300,
               now: datetime | None = None) -> dict:
     """{'repo', 'head', 'changes': [...], 'error', 'truncated'} for one repo."""
@@ -176,8 +182,7 @@ def scan_repo(repo: str, days: int, last_sha: str | None, max_commits: int = 300
         for sha, date, author, subject in rows[:max_commits]:
             if sha in grafted:  # no parent here, so its diff would be the whole tree
                 continue
-            diff = _git("-C", dest, "diff", "--unified=0", "--no-color", "--no-ext-diff",
-                        "--no-textconv", f"{sha}^1", sha)
+            diff = commit_diff(dest, sha)
             if diff is None:
                 continue
             s = score_change(subject, author, parse_diff(diff))

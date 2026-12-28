@@ -8,6 +8,7 @@
   pull        (older) HackerOne Hacktivity triage with the Anthropic API
   backlog     show ranked open leads
   watch       rank new commits in watched repos for review before others sweep them
+  backtest    check the watch ranking against commits that introduced known bugs
   homes       is anyone home? rank repos by whether a private report would be answered
   probe       scan small MCP-server repos for the SSRF idiom (primary discovery)
 """
@@ -207,6 +208,37 @@ def cmd_watch(args):
     print(md)
 
 
+def cmd_backtest(args):
+    """Trace new cases if there are any, then score watch against the traced ones."""
+    from . import backtest
+    cfg = load_config(require_key=False, require_research_repo=False)
+    root = Path(args.research_path or cfg.research_repo_path or "")
+    if not (root / "snapshots").is_dir():
+        print("Research repo not found: pass --research-path or set RESEARCH_REPO_PATH.", file=sys.stderr)
+        sys.exit(1)
+    before = json.loads(Path(args.compare).read_text(encoding="utf-8")) if args.compare else None
+    cases_file = root / "benchmark" / "cases.json"
+    cases = json.loads(cases_file.read_text(encoding="utf-8")) if cases_file.exists() else []
+    todo = [] if args.no_trace else backtest.new_cases(root / "snapshots", {c["id"] for c in cases})
+    cases += todo
+    if args.retrace:
+        todo = cases
+    if todo:
+        if not cfg.github_token:
+            print("Tracing needs GITHUB_TOKEN (one API call per repo). Use --no-trace to skip it.", file=sys.stderr)
+            sys.exit(1)
+        print(f"Tracing {len(todo)} case(s); this clones their repos and takes minutes...", file=sys.stderr)
+        backtest.trace_all(todo, Path(args.cache), cfg.github_token, max_mb=args.max_mb)
+        cases_file.parent.mkdir(exist_ok=True)
+        cases_file.write_text(json.dumps(cases, indent=1) + "\n", encoding="utf-8")
+    split = "holdout" if args.holdout else "tune"
+    rows = backtest.replay([c for c in cases if c["split"] == split], Path(args.cache))
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / f"backtest-{split}.json").write_text(json.dumps(rows, indent=1), encoding="utf-8")
+    print(backtest.render(rows, cases, split, before))
+
+
 def cmd_probe(args):
     """Clone ~N small MCP servers read-only and list SSRF-shaped lines to read."""
     from . import probe
@@ -303,6 +335,18 @@ def main():
     wa_p.add_argument("--out", default="out")
     wa_p.add_argument("--dry-run", action="store_true", help="Don't write leads or state")
     wa_p.set_defaults(func=cmd_watch)
+
+    bt_p = sub.add_parser("backtest", help="Check the watch ranking against commits that introduced known bugs")
+    bt_p.add_argument("--research-path", default=None)
+    bt_p.add_argument("--cache", default=str(Path.home() / ".cache" / "chug-a-bug" / "backtest"),
+                      help="Where each week's commits are kept (other projects' code: keep it out of git)")
+    bt_p.add_argument("--compare", default=None, help="An earlier backtest-*.json, to list cases gained and lost")
+    bt_p.add_argument("--holdout", action="store_true", help="Score the held-out cases. Final checks only")
+    bt_p.add_argument("--no-trace", action="store_true", help="Skip advisories that aren't cases yet")
+    bt_p.add_argument("--retrace", action="store_true", help="Trace every case again (e.g. after losing the cache)")
+    bt_p.add_argument("--max-mb", type=int, default=80, help="Skip repos bigger than this")
+    bt_p.add_argument("--out", default="out")
+    bt_p.set_defaults(func=cmd_backtest)
 
     pr_p = sub.add_parser("probe", help="Scan small MCP-server repos for the SSRF idiom")
     pr_p.add_argument("-n", type=int, default=30, help="How many repos to scan")
